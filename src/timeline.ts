@@ -243,13 +243,23 @@ export const timelineEntries: LiveTable<TimelineEntry> = new LiveTable<TimelineE
    the rows mention, and for each pair of people whether the current person
    may change their activity. The hooks are asked once for each distinct
    record and pair, however many rows there are. */
-function detailsOf(rows: TimelineEntry[]): TimelineDetails {
+function detailsOf(rows: TimelineEntry[], own: SubjectRef): TimelineDetails {
+  const seen: SubjectRef[] = [];
   const refs: SubjectRef[] = [];
   const changeable: Record<string, boolean> = {};
 
   for (const row of rows) {
     for (const subject of row.subjects) {
-      if (!refs.some((each) => sameSubject(each, subject))) {
+      if (seen.some((each) => sameSubject(each, subject))) {
+        continue;
+      }
+
+      seen.push(subject);
+
+      // The caller was authorized to read the timeline's own record. Each
+      // other record an entry is about is asked for once, and one the
+      // person may not read gets no name: the page shows its kind.
+      if (sameSubject(subject, own) || allowed(CrmActivitiesAction.Read, { subject })) {
         refs.push(subject);
       }
     }
@@ -307,7 +317,7 @@ export function loadTimeline(subject: SubjectRef): TimelineData {
   return {
     subject: ref,
     entries,
-    details: detailsOf(entries.toArray()),
+    details: detailsOf(entries.toArray(), ref),
     users,
     doers: doersOf(users, me),
     outcomes: offeredOutcomes(),
@@ -340,5 +350,5 @@ export function timelineDetails(subject: SubjectRef, rowIds: string[]): Timeline
     entrySelect(sql`s.id = any(${ids}::uuid[]) and ${ofSubject(ref)}`),
   ).all();
 
-  return detailsOf(rows);
+  return detailsOf(rows, ref);
 }

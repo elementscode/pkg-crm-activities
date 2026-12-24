@@ -411,6 +411,46 @@ test("timeline", () => {
     equal(subjectsOf(view.entries.toArray()).includes("Private"), false);
   });
 
+  test("a timeline names another record only when the person may read it, and asks once for each record", () => {
+    setUp();
+
+    const mine = record("company");
+    const deal = record("deal");
+    const secret = record("deal");
+
+    note(mine, { subjects: [mine, deal, secret] });
+    note(mine, { subject: "Second", subjects: [mine, secret] });
+
+    const asked: string[] = [];
+
+    // A person who reads every record but one.
+    setUp({
+      authorize: (action, about) => {
+        if (action !== CrmActivitiesAction.Read || about.subject === undefined) {
+          return true;
+        }
+
+        asked.push(about.subject.id);
+
+        return about.subject.id !== secret.id;
+      },
+    });
+
+    const data = loadTimeline(mine);
+
+    equal(data.details.names[subjectKey(mine)], nameOf(mine));
+    equal(data.details.names[subjectKey(deal)], nameOf(deal));
+    equal(data.details.names[subjectKey(secret)], undefined, "a record the person may not read has no name");
+    equal(Object.values(data.details.names).includes(nameOf(secret)), false);
+    equal(asked.filter((id) => id === secret.id).length, 1, "two rows name it and the hook is asked once");
+    equal(asked.filter((id) => id === deal.id).length, 1);
+
+    const later = timelineDetails(mine, data.entries.toArray().map((row) => row.id));
+
+    equal(later.names[subjectKey(deal)], nameOf(deal));
+    equal(later.names[subjectKey(secret)], undefined, "timelineDetails is the same");
+  });
+
   test("timelineDetails names the records of the rows asked for and leaves out rows of other timelines", () => {
     setUp({ authorize: (action, about) => action !== CrmActivitiesAction.Change });
 

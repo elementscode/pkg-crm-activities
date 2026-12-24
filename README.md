@@ -313,7 +313,7 @@ keeps the outcome on those activities and stops offering it.
 
 | `CrmActivitiesAction` | Functions it guards |
 |---|---|
-| `Read` | `loadTimeline` and `timelineDetails`, for one record. |
+| `Read` | `loadTimeline` and `timelineDetails`, for one record. Each other record an entry is about is asked for once, and one the person may not read is shown as its kind, with no name. |
 | `ReadAll` | The `load` of the activities page. |
 | `Log` | `logActivity` and a timeline's log form, for each record. |
 | `Change` | `updateActivity`, `deleteActivity` and a timeline's Edit and Delete, for one activity. |
