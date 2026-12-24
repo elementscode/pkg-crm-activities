@@ -11,7 +11,7 @@ import {
   sentOutcome,
   typed,
 } from "./checks";
-import { authorize, currentUser, requireUser, subjectLabels, userOptions } from "./configure";
+import { allowed, authorize, currentUser, requireUser, subjectLabels, userOptions } from "./configure";
 import {
   Activity,
   ActivityChanges,
@@ -547,7 +547,8 @@ function activityNamed(id: string): Activity {
 /**
  * Changes an activity. It needs the Change action, and the hook is given
  * who logged the activity and who did it. A record the change adds to the
- * activity also needs the Log action.
+ * activity also needs the Log action. The activity returned names the
+ * records the caller has the Read action for.
  *
  * @rpc
  */
@@ -575,7 +576,18 @@ export function updateActivity(id: string, changes: ActivityChanges): Activity {
   authorizeAdded(stored.subjects, sent.subjects);
   authorizeDoer(sent.doneByUserId, currentUser(), stored.doneByUserId);
 
-  return changeActivity(stored.id, sent);
+  // The hook is asked which records the caller may read before the change
+  // is written, so a hook that throws stops the change.
+  const readable = (sent.subjects ?? stored.subjects).filter((subject) => {
+    return allowed(CrmActivitiesAction.Read, { subject });
+  });
+
+  const changed = changeActivity(stored.id, sent);
+
+  return {
+    ...changed,
+    subjects: changed.subjects.filter((subject) => readable.some((each) => sameSubject(each, subject))),
+  };
 }
 
 /**
