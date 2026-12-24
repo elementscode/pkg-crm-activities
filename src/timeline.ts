@@ -1,6 +1,7 @@
 import { LiveTable, Sql, ValidationError, db, sql } from "@elements/app";
 import {
   PinnedSubject,
+  authorizeAdded,
   changeActivity,
   loggedKind,
   namesOf,
@@ -129,6 +130,12 @@ function logEntry(item: Partial<TimelineEntry>): TimelineEntry {
 
   authorize(CrmActivitiesAction.Log, { subject });
 
+  // Every other record the row names gets the activity on its timeline
+  // too, so each one is asked for like the timeline's own.
+  const subjects = subjectsOf(item, subject);
+
+  authorizeAdded([subject], subjects);
+
   const me = currentUser();
 
   if (me === null) {
@@ -148,7 +155,7 @@ function logEntry(item: Partial<TimelineEntry>): TimelineEntry {
         body: item.body,
         durationMinutes: item.durationMinutes,
         outcomeId: item.outcomeId,
-        subjects: subjectsOf(item, subject),
+        subjects,
       },
       pinned,
     );
@@ -177,6 +184,7 @@ function changeEntry(item: TimelineEntry): TimelineEntry {
   const stored = readEntry(item.id, subject);
 
   authorize(CrmActivitiesAction.Change, { activity: peopleOf(stored) });
+  authorizeAdded(stored.subjects, subjectsOf(item, subject));
 
   const changes: ActivityChanges = {
     kind: item.kind,

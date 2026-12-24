@@ -444,8 +444,29 @@ export function logActivity(input: Omit<NewActivity, "loggedByUserId">): Activit
 }
 
 /**
+ * Asks the Log action for each record a change adds to an activity: a
+ * record among `subjects` that the stored activity is not about yet. A
+ * change that adds a record puts the activity on that record's timeline,
+ * which is logging on it.
+ *
+ * @server
+ */
+export function authorizeAdded(stored: SubjectRef[], subjects: SubjectRef[] | undefined): void {
+  if (subjects === undefined) {
+    return;
+  }
+
+  for (const subject of checkedSubjects(subjects)) {
+    if (!stored.some((each) => sameSubject(each, subject))) {
+      authorize(CrmActivitiesAction.Log, { subject });
+    }
+  }
+}
+
+/**
  * Changes an activity. It needs the Change action, and the hook is given
- * who logged the activity and who did it.
+ * who logged the activity and who did it. A record the change adds to the
+ * activity also needs the Log action.
  *
  * @rpc
  */
@@ -455,6 +476,8 @@ export function updateActivity(id: string, changes: ActivityChanges): Activity {
   authorize(CrmActivitiesAction.Change, {
     activity: { loggedByUserId: stored.loggedByUserId, doneByUserId: stored.doneByUserId },
   });
+
+  authorizeAdded(stored.subjects, changes.subjects);
 
   return changeActivity(stored.id, changes);
 }

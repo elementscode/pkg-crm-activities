@@ -1,9 +1,10 @@
 import { ForbiddenError, NotFoundError, ValidationError, test, assert, equal, throws, db, uuidv7 } from "@elements/app";
-import { findActivity, listActivitiesPage, recordActivity } from "./activities";
+import { findActivity, listActivitiesPage, recordActivity, updateActivity } from "./activities";
 import { TIMELINE_PAGE_SIZE } from "./configure";
 import {
   ActivityKind,
   CrmActivitiesAction,
+  CrmActivitiesRequest,
   FollowUpRequest,
   SubjectRef,
   TimelineEntry,
@@ -38,6 +39,27 @@ function typed(fields: Partial<TimelineEntry> = {}): Partial<TimelineEntry> {
 
 function subjectsOf(rows: TimelineEntry[]): string[] {
   return rows.map((row) => row.subject);
+}
+
+/* An authorize hook of a person who may read and log on one record only.
+   Change names no record, so it is allowed. */
+function only(mine: SubjectRef): (action: CrmActivitiesAction, about: CrmActivitiesRequest) => boolean {
+  return (action, about) => about.subject === undefined || about.subject.id === mine.id;
+}
+
+/* The activities on a record's timeline, read from the tables. */
+function storedOn(subject: SubjectRef): { subject: string; loggedByUserId: string }[] {
+  return db.query<{ subject: string; loggedByUserId: string }>`
+    select
+      a.subject,
+      a.loggedByUserId
+    from crmActivities.activitySubjects s
+    join crmActivities.activities a on a.id = s.activityId
+    where
+      s.subjectKind = ${subject.kind}
+      and s.subjectId = ${subject.id}
+    order by a.subject
+  `.all();
 }
 
 test("timeline", () => {
@@ -406,5 +428,99 @@ test("timeline", () => {
     equal(details.names[subjectKey(elsewhere)], undefined);
     equal(details.changeable, { [peopleKey(mine)]: false });
     equal(timelineDetails(person, []), { names: {}, changeable: {} });
+  });
+
+  test("an entry that names a record the person cannot log on is refused, and neither record gets it", () => {
+    const mine = record("deal");
+    const theirs = record("deal");
+
+    setUp({ authorize: only(mine) });
+
+    const view = loadTimeline(mine).entries;
+    const err = throws(() => view.insert(typed({ subjects: [theirs] })));
+
+    assert(err instanceof ForbiddenError, `threw ${err}`);
+    equal(storedOn(mine), []);
+    equal(storedOn(theirs), []);
+
+    // The same row with the timeline's own record alone is written, on that record only.
+    view.insert(typed({ subjects: [mine] }));
+
+    equal(storedOn(mine).map((row) => row.subject), ["Typed on the timeline"]);
+    equal(storedOn(theirs), []);
+  });
+
+  test("an entry that carries another person as its logger is stored with the current user", () => {
+    setUp();
+
+    const deal = record("deal");
+    const sent = typed({ loggedByUserId: BEN.id });
+
+    loadTimeline(deal).entries.insert(sent);
+
+    equal(storedOn(deal).map((row) => row.loggedByUserId), [ADA.id]);
+  });
+
+  test("a person allowed one record cannot change or delete an entry of another through their own timeline", () => {
+    const mine = record("deal");
+    const theirs = record("deal");
+
+    setUp();
+    note(theirs, { subject: "Theirs" });
+
+    const row = loadTimeline(theirs).entries.toArray()[0];
+
+    setUp({ authorize: only(mine) });
+
+    const view = loadTimeline(mine).entries;
+    const forged = { ...row, subjectKind: mine.kind, subjectId: mine.id, subject: "Forged", subjects: [mine] };
+    const before = storedOn(theirs);
+
+    assert(throws(() => view.update(forged)) instanceof NotFoundError, "update");
+    assert(throws(() => view.delete(forged)) instanceof NotFoundError, "delete");
+    equal(storedOn(theirs), before);
+    equal(before.map((each) => each.subject), ["Theirs"]);
+    equal(storedOn(mine), []);
+  });
+
+  test("a change cannot put an entry on the timeline of a record the person cannot log on", () => {
+    const mine = record("deal");
+    const theirs = record("deal");
+
+    setUp({ authorize: only(mine) });
+
+    const written = note(mine, { subject: "Mine" });
+    const view = loadTimeline(mine).entries;
+    const row = view.toArray()[0];
+
+    const byView = throws(() => view.update({ ...row, subject: "Spread", subjects: [mine, theirs] }));
+    const byCall = throws(() => updateActivity(written.id, { subject: "Spread", subjects: [mine, theirs] }));
+
+    assert(byView instanceof ForbiddenError, `the view threw ${byView}`);
+    assert(byCall instanceof ForbiddenError, `updateActivity threw ${byCall}`);
+    equal(storedOn(mine).map((each) => each.subject), ["Mine"]);
+    equal(storedOn(theirs), []);
+
+    // A change that keeps the records the entry already has asks for no record.
+    view.update({ ...row, subject: "Renamed", subjects: [mine] });
+
+    equal(storedOn(mine).map((each) => each.subject), ["Renamed"]);
+  });
+
+  test("a person allowed one record reads no entry of another, by its record or by its id", () => {
+    const mine = record("deal");
+    const theirs = record("deal");
+
+    setUp();
+    note(theirs, { subject: "Theirs" });
+
+    const row = loadTimeline(theirs).entries.toArray()[0];
+
+    setUp({ authorize: only(mine) });
+
+    assert(throws(() => loadTimeline(theirs)) instanceof ForbiddenError, "the timeline");
+    assert(throws(() => timelineDetails(theirs, [row.id])) instanceof ForbiddenError, "its details");
+    equal(timelineDetails(mine, [row.id]), { names: {}, changeable: {} });
+    equal(loadTimeline(mine).entries.toArray(), []);
   });
 });
