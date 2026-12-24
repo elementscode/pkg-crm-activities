@@ -1,6 +1,6 @@
 {
   name: "@elements/crm-activities",
-  description: "A live activity timeline for any record of a sales team: log the calls, meetings, notes and emails about a company, a person or a deal, see them appear for everyone at once, and read what the whole team did.",
+  description: "Log a sales team's calls, meetings, notes and emails on a company, a person or a deal. Each activity appears at once for everyone viewing that record.",
   keywords: ["crm", "activity log", "call log", "meeting notes", "sales activity", "contact history", "timeline", "follow up", "last contacted"],
   version: "0.1.0",
 
