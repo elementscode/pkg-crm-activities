@@ -520,6 +520,21 @@ export function authorizeAdded(stored: SubjectRef[], subjects: SubjectRef[] | un
   }
 }
 
+/**
+ * The records among `subjects` that the person may not read: the hook
+ * refuses the Read action for each. They are not the person's to change, so
+ * a change a browser sends keeps them on the activity as they are stored,
+ * and the records it names replace the others. `own` is the record of the
+ * timeline the person is reading, which the hook was asked about already.
+ *
+ * @server
+ */
+export function unreadable(subjects: SubjectRef[], own?: SubjectRef): SubjectRef[] {
+  return subjects.filter((each) => {
+    return !(own && sameSubject(each, own)) && !allowed(CrmActivitiesAction.Read, { subject: each });
+  });
+}
+
 /* The activity a browser named by id, for a change. The id is one `sentId`
    returned: a value that is not an id never reaches here. For an id no
    activity has, the hook is asked for the Change action with no activity. A
@@ -582,7 +597,13 @@ export function updateActivity(id: string, changes: ActivityChanges): Activity {
     return allowed(CrmActivitiesAction.Read, { subject });
   });
 
-  const changed = changeActivity(stored.id, sent);
+  // The records the caller named replace the ones the caller may read. A
+  // stored record the caller may not read stays on the activity.
+  const subjects = sent.subjects === undefined
+    ? undefined
+    : [...sent.subjects, ...unreadable(stored.subjects)];
+
+  const changed = changeActivity(stored.id, { ...sent, subjects });
 
   return {
     ...changed,

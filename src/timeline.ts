@@ -10,6 +10,7 @@ import {
   refuseSystem,
   removeActivity,
   serverZone,
+  unreadable,
 } from "./activities";
 import { checkedId, checkedSubject, checkedSubjects, checkedDay, required, sentDoer, sentOutcome } from "./checks";
 import {
@@ -251,14 +252,6 @@ function logEntry(item: Partial<TimelineEntry>): TimelineEntry {
   });
 }
 
-/* The records an entry is about that the person may not read. A change
-   keeps them: the person's form never had them, so it cannot send them. */
-function unreadable(stored: TimelineEntry, own: SubjectRef): SubjectRef[] {
-  return stored.subjects.filter((each) => {
-    return !sameSubject(each, own) && !allowed(CrmActivitiesAction.Read, { subject: each });
-  });
-}
-
 /* Saves the changes a timeline's edit form sent. The time changes only
    when the form shows another minute than the stored one. */
 function changeEntry(item: TimelineEntry): TimelineEntry {
@@ -276,7 +269,9 @@ function changeEntry(item: TimelineEntry): TimelineEntry {
 
   authorize(CrmActivitiesAction.Change, { activity: peopleOf(stored) });
 
-  const subjects = [...named, ...unreadable(stored, subject)];
+  // The person's form never had the records the person may not read, so it
+  // cannot send them, and the change keeps them.
+  const subjects = [...named, ...unreadable(stored.subjects, subject)];
 
   authorizeAdded(stored.subjects, subjects);
   authorizeDoer(doneByUserId, currentUser(), stored.doneByUserId);
