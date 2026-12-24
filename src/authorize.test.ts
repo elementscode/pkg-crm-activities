@@ -1,4 +1,4 @@
-import { AuthError, ForbiddenError, test, assert, equal, throws, db, uuidv7 } from "@elements/app";
+import { AuthError, ForbiddenError, NotFoundError, test, assert, equal, throws, db, uuidv7 } from "@elements/app";
 import { readFileSync, readdirSync } from "#fs";
 import { deleteActivity, findActivity, logActivity, recordActivity, updateActivity } from "./activities";
 import { allowed, configure } from "./configure";
@@ -7,7 +7,7 @@ import { listOutcomes, moveOutcome, recordOutcome, removeOutcome, restoreOutcome
 import activitiesLoad from "./pages/activities";
 import outcomesLoad from "./pages/outcomes";
 import { loadTimeline, timelineDetails } from "./timeline";
-import { ADA, BEN, RESPONSE, allowOnly, note, record, request, setUp } from "./test-data";
+import { ADA, BEN, NO_ID, RESPONSE, allowOnly, note, record, request, setUp } from "./test-data";
 
 const ACTIONS = [
   CrmActivitiesAction.Read,
@@ -401,6 +401,110 @@ test("authorize", () => {
 
     equal(updateActivity(adas.id, { subject: "Renamed" }).doneByUserId, BEN.id);
     equal(updateActivity(mine.id, { subject: "Renamed", doneByUserId: ADA.id }).doneByUserId, ADA.id, "the stored person is kept");
+  });
+
+  test("a refused person gets one answer for an id that names a row and an id that names none", () => {
+    const made = rows();
+    const elsewhere = record();
+
+    note(elsewhere, { subject: "On another record" });
+
+    const [newest, middle] = made.view.toArray();
+    const [other] = loadTimeline(elsewhere).entries.toArray();
+
+    /* Every function a browser reaches that takes the id of a row, as Ben
+       calls it: the id of a stored row he is refused, the call, and whether
+       a person the hook allows is told an unknown id is one. Ada logged
+       every row, and Ben changes only what he logged himself. */
+    const named: { name: string; stored: string; unknown: boolean; call: (id: string) => unknown }[] = [
+      { name: "updateActivity", stored: made.first.id, unknown: true, call: (id) => updateActivity(id, { subject: "Taken" }) },
+      { name: "deleteActivity", stored: made.first.id, unknown: true, call: (id) => deleteActivity(id) },
+      {
+        name: "a timeline's update",
+        stored: newest.id,
+        unknown: true,
+        call: (id) => made.view.update({ ...newest, id, subject: "Taken" }),
+      },
+      { name: "a timeline's delete", stored: middle.id, unknown: true, call: (id) => made.view.delete({ ...middle, id }) },
+      {
+        name: "a timeline's update of a row of another record's timeline",
+        stored: other.id,
+        unknown: true,
+        call: (id) => made.view.update({ ...newest, id, subject: "Taken" }),
+      },
+      {
+        name: "a timeline's delete of a row of another record's timeline",
+        stored: other.id,
+        unknown: true,
+        call: (id) => made.view.delete({ ...middle, id }),
+      },
+      { name: "timelineDetails", stored: newest.id, unknown: false, call: (id) => timelineDetails(made.company, [id]) },
+      {
+        name: "saveOutcome",
+        stored: made.spare.id,
+        unknown: true,
+        call: (id) => saveOutcome({ id, kind: ActivityKind.Call, name: `Taken ${uuidv7()}` }),
+      },
+      { name: "moveOutcome", stored: made.spare.id, unknown: true, call: (id) => moveOutcome(id, -1) },
+      { name: "removeOutcome", stored: made.spare.id, unknown: true, call: (id) => removeOutcome(id) },
+      { name: "restoreOutcome", stored: made.spare.id, unknown: true, call: (id) => restoreOutcome(id) },
+    ];
+
+    // The table names every @rpc function and page that takes a row's id,
+    // so one added later and left out fails here.
+    const reached = new Set(["activities load", "logActivity", "outcomes load"]);
+
+    for (const each of named) {
+      if (!each.name.startsWith("a timeline's")) {
+        reached.add(each.name);
+      }
+    }
+
+    equal([...reached].sort(), browserReachable());
+
+    setUp({
+      currentUserId: () => BEN.id,
+
+      authorize: (action, about) => {
+        if (action === CrmActivitiesAction.Change) {
+          return about.activity?.loggedByUserId === BEN.id;
+        }
+
+        return action === CrmActivitiesAction.Log || action === CrmActivitiesAction.ReadAll;
+      },
+    });
+
+    /* What an answer tells a caller: the error's class, status and text. */
+    const answer = (call: () => unknown): unknown[] => {
+      const err = throws(call) as (Error & { status?: number }) | null;
+
+      return [err?.constructor.name, err?.status, err?.message];
+    };
+
+    const before = counts();
+
+    for (const each of named) {
+      const stored = answer(() => each.call(each.stored));
+
+      equal(stored[0], "ForbiddenError", `${each.name}, an id that names a row`);
+      equal(answer(() => each.call(NO_ID)), stored, `${each.name}, an id that names no row`);
+    }
+
+    equal(counts(), before, "nothing was written");
+
+    // A person the hook allows is told the id names no row.
+    setUp();
+
+    for (const each of named.filter((one) => one.unknown)) {
+      const err = throws(() => each.call(NO_ID));
+
+      assert(err instanceof NotFoundError, `${each.name} threw ${err}`);
+    }
+
+    // A row of another record's timeline is the answer of no row.
+    assert(throws(() => made.view.update({ ...newest, id: other.id, subject: "Taken" })) instanceof NotFoundError);
+    assert(throws(() => made.view.delete({ ...middle, id: other.id })) instanceof NotFoundError);
+    equal(counts(), before, "nothing was written");
   });
 
   test("the functions an app calls from its own code ask no hook", () => {

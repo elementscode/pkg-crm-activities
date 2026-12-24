@@ -1,4 +1,4 @@
-import { LiveTable, Sql, ValidationError, db, sql } from "@elements/app";
+import { LiveTable, NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
 import {
   PinnedSubject,
   authorizeAdded,
@@ -109,12 +109,23 @@ function subjectOf(item: Partial<TimelineEntry>): SubjectRef {
 }
 
 /* One stored row of a record's timeline with every record its entry is
-   about, or a NotFoundError. It is for the server's checks and is not sent. */
+   about, for a change. It is for the server's checks and is not sent. For
+   an id the timeline has no row for, the hook is asked for the Change
+   action about the record with no activity. A person it refuses, such as
+   one who changes only their own entries, gets the ForbiddenError another
+   person's entry gives, so the answer does not say whether the id names an
+   entry. Only a person it allows gets the NotFoundError. */
 function readEntry(rowId: unknown, subject: SubjectRef): TimelineEntry {
   const id = checkedId(rowId, "An entry of a timeline");
+  const entry = db.query<TimelineEntry>(entrySelect(sql`s.id = ${id} and ${ofSubject(subject)}`, true)).first();
 
-  return db.query<TimelineEntry>(entrySelect(sql`s.id = ${id} and ${ofSubject(subject)}`, true))
-    .firstOrThrow("This timeline has no such activity.");
+  if (!entry) {
+    authorize(CrmActivitiesAction.Change, { subject });
+
+    throw new NotFoundError("This timeline has no such activity.");
+  }
+
+  return entry;
 }
 
 /* One row of a record's timeline as a browser receives it. A handler of

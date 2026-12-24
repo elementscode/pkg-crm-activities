@@ -497,6 +497,30 @@ export function authorizeAdded(stored: SubjectRef[], subjects: SubjectRef[] | un
   }
 }
 
+/* The activity a browser named by id, for a change. For an id no activity
+   has, the hook is asked for the Change action with no activity. A person
+   it refuses, such as one who changes only their own entries, gets the
+   ForbiddenError another person's activity gives, so the answer does not
+   say whether the id names an activity. Only a person it allows gets the
+   NotFoundError. The caller then asks the hook about the activity returned. */
+function activityNamed(id: string): Activity {
+  const stored = isId(id)
+    ? db.query<Activity>`
+      select ${activityColumns()}
+      from crmActivities.activities a
+      where a.id = ${id}
+    `.first()
+    : undefined;
+
+  if (!stored) {
+    authorize(CrmActivitiesAction.Change);
+
+    throw new NotFoundError("No activity has that id.");
+  }
+
+  return stored;
+}
+
 /**
  * Changes an activity. It needs the Change action, and the hook is given
  * who logged the activity and who did it. A record the change adds to the
@@ -507,7 +531,7 @@ export function authorizeAdded(stored: SubjectRef[], subjects: SubjectRef[] | un
 export function updateActivity(id: string, changes: ActivityChanges): Activity {
   requireUser();
 
-  const stored = findActivity(id);
+  const stored = activityNamed(id);
 
   authorize(CrmActivitiesAction.Change, {
     activity: { loggedByUserId: stored.loggedByUserId, doneByUserId: stored.doneByUserId },
@@ -528,7 +552,7 @@ export function updateActivity(id: string, changes: ActivityChanges): Activity {
 export function deleteActivity(id: string): void {
   requireUser();
 
-  const stored = findActivity(id);
+  const stored = activityNamed(id);
 
   authorize(CrmActivitiesAction.Change, {
     activity: { loggedByUserId: stored.loggedByUserId, doneByUserId: stored.doneByUserId },
