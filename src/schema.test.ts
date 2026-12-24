@@ -63,7 +63,7 @@ test("schema", () => {
   test("every activity kind is stored and read back as its enum member", () => {
     setUp();
 
-    for (const kind of ACTIVITY_KINDS) {
+    for (const kind of Object.values(ActivityKind)) {
       const written = recordActivity({
         kind,
         loggedByUserId: ADA.id,
@@ -74,7 +74,19 @@ test("schema", () => {
       equal(findActivity(written.id).kind, kind);
     }
 
-    equal(Object.values(ActivityKind), ACTIVITY_KINDS);
+    equal(Object.values(ActivityKind), [...ACTIVITY_KINDS, ActivityKind.System]);
+  });
+
+  test("a system entry has no duration and no outcome", () => {
+    setUp();
+
+    const id = rawActivity("system");
+
+    refused(() => db.query`
+      update crmActivities.activities
+      set durationMinutes = 5
+      where id = ${id}
+    `, "activities_call_or_meeting");
   });
 
   test("a kind outside the enum is refused by the database", () => {

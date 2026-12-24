@@ -21,16 +21,19 @@ export enum CrmActivitiesAction {
 /**
  * What an activity is. The values are the labels of the Postgres type
  * crmActivities.activityKind. An email is one a person sent or received and
- * logged by hand: the package sends none.
+ * logged by hand: the package sends none. A system entry is a line the
+ * app's own code writes about something that happened to a record, such as
+ * "Moved to Proposal by Imogen": no person logs, changes or deletes one.
  */
 export enum ActivityKind {
   Call = "call",
   Meeting = "meeting",
   Note = "note",
   Email = "email",
+  System = "system",
 }
 
-/** Every kind, in the order the log form offers them. */
+/** The kinds a person logs, in the order the log form offers them. */
 export const ACTIVITY_KINDS: ActivityKind[] = [
   ActivityKind.Call,
   ActivityKind.Meeting,
@@ -116,6 +119,7 @@ export interface Activity {
  * record.
  */
 export interface NewActivity {
+  /** A system entry is written by `recordActivity` alone, and loggedByUserId is then who caused it. */
   kind: ActivityKind;
   occurredAt?: Date;
   loggedByUserId: string;
@@ -206,6 +210,25 @@ export interface TimelineEntry {
   followUp?: FollowUp | null;
 }
 
+/** What a person did to a timeline. The values are the words a page's code reads. */
+export enum TimelineChangeKind {
+  Logged = "logged",
+  Changed = "changed",
+  Deleted = "deleted",
+}
+
+/**
+ * What `<ActivityTimeline>` tells the page after the person using it
+ * logged, changed or deleted an entry and the server saved it. entry is the
+ * entry as the timeline holds it, and for a delete as it was. followUp is
+ * the next step that was created with a logged entry, or null.
+ */
+export interface TimelineChange {
+  kind: TimelineChangeKind;
+  entry: TimelineEntry;
+  followUp: FollowUp | null;
+}
+
 /** What `<ActivityEntry>` draws of an activity. A TimelineEntry and an ActivityRow each have it. */
 export interface ActivityFacts {
   kind: ActivityKind;
@@ -275,7 +298,9 @@ export interface ActivityRow extends Activity {
 /**
  * What narrows a list of activities. fromOn and toOn are the first and last
  * day on the app server's clock. search keeps the activities whose subject
- * or body has every word, or a word that starts with it.
+ * or body has every word, or a word that starts with it. With no kind the
+ * list is what people logged, and the kind `system` lists the system
+ * entries.
  */
 export interface ActivityFilter {
   kind?: ActivityKind;
@@ -324,11 +349,15 @@ export function kindName(kind: ActivityKind): string {
     return "Note";
   }
 
+  if (kind === ActivityKind.System) {
+    return "Update";
+  }
+
   return "Email";
 }
 
 /** The `@elements/ui` icon a kind is drawn with. */
-export function kindIcon(kind: ActivityKind): "mic" | "calendar" | "file-text" | "mail" {
+export function kindIcon(kind: ActivityKind): "mic" | "calendar" | "file-text" | "mail" | "dot" {
   if (kind === ActivityKind.Call) {
     return "mic";
   }
@@ -341,12 +370,21 @@ export function kindIcon(kind: ActivityKind): "mic" | "calendar" | "file-text" |
     return "file-text";
   }
 
+  if (kind === ActivityKind.System) {
+    return "dot";
+  }
+
   return "mail";
 }
 
-/** Whether text is one of the activity kinds. */
+/** Whether text is one of the kinds a person logs: a call, a meeting, a note or an email. */
 export function isKind(text: unknown): text is ActivityKind {
   return ACTIVITY_KINDS.includes(text as ActivityKind);
+}
+
+/** Whether an activity is a system entry, which the app's code wrote and no person changes. */
+export function isSystem(entry: { kind: ActivityKind }): boolean {
+  return entry.kind === ActivityKind.System;
 }
 
 /** Whether a kind has a duration and an outcome: a call or a meeting. */

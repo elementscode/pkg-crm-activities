@@ -4,6 +4,7 @@ import { isId } from "../../checks";
 import { ACTIVITIES_PAGE_SIZE, authorize, userOptions } from "../../configure";
 import {
   ActivityFilter,
+  ActivityKind,
   ActivityRow,
   CrmActivitiesAction,
   UserOption,
@@ -89,7 +90,7 @@ function periodStart(period: string, today: string): string | undefined {
 
 /**
  * Loads the activities page. The query narrows it: `kind` is an activity
- * kind, `person` the id of who did the activities, `period` one of
+ * kind, and with none the system entries are left out, `person` the id of who did the activities, `period` one of
  * `today`, `7`, `30`, `month` and `year`, and `q` words of the subject or
  * the body. `page` is the page of the list. It has a route's signature, so
  * an app's route passes its own req and res.
@@ -103,14 +104,14 @@ export default function load(req: Request, res: Response): ActivitiesData {
   const today = stampDay(localStamp(new Date()));
 
   const filter: ActivitiesFilter = {
-    kind: isKind(query.kind) ? query.kind : "",
+    kind: isKind(query.kind) || query.kind === ActivityKind.System ? query.kind : "",
     person: isId(query.person) ? query.person : "",
     period: PERIODS.includes(String(query.period)) ? String(query.period) : "",
     q: typeof query.q === "string" ? query.q.trim().slice(0, 200) : "",
   };
 
   const narrowed: ActivityFilter = {
-    kind: isKind(filter.kind) ? filter.kind : undefined,
+    kind: filter.kind === "" ? undefined : filter.kind as ActivityKind,
     doneByUserId: filter.person || undefined,
     fromOn: periodStart(filter.period, today),
     search: filter.q || undefined,

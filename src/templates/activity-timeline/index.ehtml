@@ -26,6 +26,8 @@ import {
   ActivityTimelineLinks,
   SubjectLabel,
   SubjectRef,
+  TimelineChange,
+  TimelineChangeKind,
   TimelineData,
   TimelineEntry,
   formatDate,
@@ -34,6 +36,7 @@ import {
   isDay,
   isKind,
   isStamp,
+  isSystem,
   kindIcon,
   kindName,
   kindWord,
@@ -93,9 +96,11 @@ interface Draft {
  * it draws: a row another person logged while the reader was further down
  * is not in it until the reader asks for the new activities. now is the
  * app server's clock. said is what the last write of the log form said.
+ * updates is whether the system entries are drawn.
  */
 interface TimelineState {
   seen: Record<string, boolean>;
+  updates: boolean;
   now: string;
   startedAt: number;
   timer: number;
@@ -258,14 +263,27 @@ function byLatest(a: TimelineEntry, b: TimelineEntry): number {
   return a.id < b.id ? 1 : -1;
 }
 
+/* Whether a row is one the person asked not to see: a system entry while
+   the updates are turned off. */
+function isHidden(row: TimelineEntry, state: TimelineState): boolean {
+  return !state.updates && isSystem(row);
+}
+
 /* The rows the timeline draws, the latest first. */
 function shown(data: TimelineData, state: TimelineState): TimelineEntry[] {
-  return data.entries.filter((row) => state.seen[row.id] === true).sort(byLatest);
+  return data.entries
+    .filter((row) => state.seen[row.id] === true && !isHidden(row, state))
+    .sort(byLatest);
 }
 
 /* The rows the timeline holds and does not draw yet. */
 function unseen(data: TimelineData, state: TimelineState): TimelineEntry[] {
   return data.entries.filter((row) => state.seen[row.id] !== true);
+}
+
+/* Whether the timeline holds a system entry, and so offers to hide them. */
+function hasUpdates(data: TimelineData): boolean {
+  return data.entries.some((row) => isSystem(row));
 }
 
 /* The drawn rows grouped by day, the latest day first. */
@@ -292,7 +310,7 @@ function isEmpty(data: TimelineData): boolean {
 /* How many activities wait to be shown. Rows that "Show earlier" is
    loading are not new. */
 function newCount(data: TimelineData, state: TimelineState): number {
-  return state.loadingMore ? 0 : unseen(data, state).length;
+  return state.loadingMore ? 0 : unseen(data, state).filter((row) => !isHidden(row, state)).length;
 }
 
 function newLabel(count: number): string {
@@ -331,7 +349,7 @@ function aboutOf(
 }
 
 function canChange(row: TimelineEntry, data: TimelineData): boolean {
-  return data.details.changeable[peopleKey(row)] === true;
+  return !isSystem(row) && data.details.changeable[peopleKey(row)] === true;
 }
 
 function userChoices(data: TimelineData): Choice[] {
@@ -490,6 +508,15 @@ function readDetails(data: TimelineData, rowIds: string[]): void {
   }
 }
 
+/* Tells the page what the person did, once the server saved it. It is
+   called after the timeline's own work, so a page's function that throws
+   does not read as a write that failed. */
+function tell(onChange: (change: TimelineChange) => void, change: TimelineChange | null): void {
+  if (change !== null) {
+    onChange(change);
+  }
+}
+
 function say(state: TimelineState, text: string, failed: boolean = false): void {
   state.said = text;
   state.failed = failed;
@@ -519,6 +546,7 @@ function onLog(
   state: TimelineState,
   draft: Draft,
   related: SubjectLabel[],
+  onChange: (change: TimelineChange) => void,
 ): void {
   const problem = problemOf(draft, data.canFollowUp);
   const root = (event.target as HTMLElement).closest(".crm-activities-timeline") ?? document;
@@ -539,12 +567,14 @@ function onLog(
     ? { title: draft.nextTitle.trim(), dueOn: draft.nextDueOn }
     : null;
 
+  let change: TimelineChange | null = null;
+
   state.saving = true;
   state.seen[id] = true;
   say(state, "");
 
   try {
-    data.entries.insert({
+    const sent = {
       ...fieldsOf(draft, data, when),
       id,
       activityId: "",
@@ -552,9 +582,16 @@ function onLog(
       loggedByUserId: data.currentUserId ?? "",
       subjects: subjectsOf(draft, data, []),
       followUp,
-    });
+    };
 
+    data.entries.insert(sent);
     say(state, saidAfter(data, id, draft, data.canFollowUp));
+
+    change = {
+      kind: TimelineChangeKind.Logged,
+      entry: data.entries.get(id) ?? (sent as TimelineEntry),
+      followUp,
+    };
 
     // The kind, the person and the checked records stay for the next entry.
     const blank = blankDraft(data, related, serverNow(data, state));
@@ -573,6 +610,7 @@ function onLog(
   }
 
   state.saving = false;
+  tell(onChange, change);
 }
 
 /* A row arrived that the timeline does not draw: another person logged it.
@@ -586,7 +624,7 @@ function onArrive(event: LifecycleEvent, row: TimelineEntry, data: TimelineData,
     return;
   }
 
-  if (startsInView(root?.querySelector(".crm-activities-timeline-list") ?? null)) {
+  if (isHidden(row, state) || startsInView(root?.querySelector(".crm-activities-timeline-list") ?? null)) {
     state.seen[row.id] = true;
   }
 
@@ -648,7 +686,12 @@ function onEdit(edit: EditState, row: TimelineEntry, related: SubjectLabel[]): v
 
 /* Saves the dialog's changes. The entry changes on the timeline before the
    server answers, and goes back if the server refuses. */
-function onSaveEdit(data: TimelineData, edit: EditState, related: SubjectLabel[]): void {
+function onSaveEdit(
+  data: TimelineData,
+  edit: EditState,
+  related: SubjectLabel[],
+  onChange: (change: TimelineChange) => void,
+): void {
   const row = data.entries.get(edit.id);
   const problem = problemOf(edit.draft, false);
 
@@ -668,6 +711,8 @@ function onSaveEdit(data: TimelineData, edit: EditState, related: SubjectLabel[]
     return;
   }
 
+  let change: TimelineChange | null = null;
+
   edit.saving = true;
   edit.error = "";
 
@@ -681,11 +726,18 @@ function onSaveEdit(data: TimelineData, edit: EditState, related: SubjectLabel[]
 
     edit.open = false;
     readDetails(data, [row.id]);
+
+    change = {
+      kind: TimelineChangeKind.Changed,
+      entry: data.entries.get(row.id) ?? row,
+      followUp: null,
+    };
   } catch (err) {
     edit.error = (err as Error).message;
   }
 
   edit.saving = false;
+  tell(onChange, change);
 }
 
 function onAskRemove(removal: RemovalState, row: TimelineEntry): void {
@@ -731,7 +783,12 @@ function focusAfterRemove(id: string): string {
 
 /* Deletes the entry the person confirmed. The dialog stays open, its button
    showing the work, until the server answers, and shows a refusal. */
-function onRemove(event: MouseEvent, data: TimelineData, removal: RemovalState): void {
+function onRemove(
+  event: MouseEvent,
+  data: TimelineData,
+  removal: RemovalState,
+  onChange: (change: TimelineChange) => void,
+): void {
   const entry = removal.entry;
 
   event.preventDefault();
@@ -740,6 +797,8 @@ function onRemove(event: MouseEvent, data: TimelineData, removal: RemovalState):
     return;
   }
 
+  let change: TimelineChange | null = null;
+
   removal.removing = true;
   removal.error = "";
 
@@ -747,12 +806,14 @@ function onRemove(event: MouseEvent, data: TimelineData, removal: RemovalState):
     removal.focus = focusAfterRemove(entry.id);
     data.entries.delete(entry);
     removal.open = false;
+    change = { kind: TimelineChangeKind.Deleted, entry, followUp: null };
   } catch (err) {
     removal.focus = "";
     removal.error = (err as Error).message;
   }
 
   removal.removing = false;
+  tell(onChange, change);
 }
 
 function editLabel(row: TimelineEntry): string {
@@ -830,7 +891,7 @@ function today(state: TimelineState): string {
       <Field
         e:if={data.users.length > 1}
         label="Done by"
-        class="crm-activities-timeline-field"
+        class="crm-activities-timeline-person"
         reserveError={false}
       >
         <NativeSelect
@@ -841,7 +902,7 @@ function today(state: TimelineState): string {
         />
       </Field>
 
-      <Field label="Minutes" class="crm-activities-timeline-field" reserveError={false}>
+      <Field label="Minutes" class="crm-activities-timeline-minutes" reserveError={false}>
         <Input
           name="minutes"
           value={draft.minutes}
@@ -902,17 +963,27 @@ function today(state: TimelineState): string {
  * routes the page of a record. related is the other records an activity
  * logged here can also be about, such as the company of a person, which
  * the form offers as checkboxes. title is the heading, and an empty title
- * draws none.
+ * draws none. onChange is called after the person using the timeline
+ * logged, changed or deleted an entry and the server saved it, with what
+ * changed and the next step that was created, so the page can read again
+ * what it shows beside the timeline. It is not called for what another
+ * person did.
+ *
+ * A system entry, which the app writes with `recordActivity`, is drawn as
+ * one quiet line with no buttons. While the timeline holds one, a "Show
+ * updates" checkbox beside the heading hides and shows them.
  */
 <ActivityTimeline (
   data: TimelineData,
   links: ActivityTimelineLinks,
   related: SubjectLabel[] = [],
   title: string = "Activity",
+  onChange: (change: TimelineChange) => void = () => {},
   // seen is read once. A default that read the live rows the tracked way
   // would be made again each time a row arrived, and the state with it.
   private state: TimelineState = {
     seen: untracked(() => seenAll(data)),
+    updates: true,
     now: data.now,
     startedAt: 0,
     timer: 0,
@@ -943,13 +1014,20 @@ function today(state: TimelineState): string {
     oninsert={() => start(data, state, draft)}
     onremove={() => stop(state)}
   >
-    <h2 e:if={title !== ""} class="crm-activities-timeline-title">{title}</h2>
+    <div e:if={title !== "" || hasUpdates(data)} class="crm-activities-timeline-head">
+      <h2 e:if={title !== ""} class="crm-activities-timeline-title">{title}</h2>
+
+      <label e:if={hasUpdates(data)} class="crm-activities-timeline-updates">
+        <Checkbox name="updates" checked={state.updates} />
+        Show updates
+      </label>
+    </div>
 
     <form
       e:if={data.canLog}
       class="crm-activities-timeline-log"
       novalidate
-      onsubmit={(event: Event) => onLog(event, data, state, draft, related)}
+      onsubmit={(event: Event) => onLog(event, data, state, draft, related, onChange)}
     >
       <ActivityFields {draft} {data} {related} nextStep={data.canFollowUp} />
 
@@ -1047,7 +1125,7 @@ function today(state: TimelineState): string {
       <form
         class="crm-activities-timeline-fields"
         novalidate
-        onsubmit={() => onSaveEdit(data, edit, related)}
+        onsubmit={() => onSaveEdit(data, edit, related, onChange)}
       >
         <ActivityFields draft={edit.draft} {data} {related} />
 
@@ -1073,7 +1151,7 @@ function today(state: TimelineState): string {
         <AlertDialogAction
           variant="danger"
           loading={removal.removing}
-          onclick={(event: MouseEvent) => onRemove(event, data, removal)}
+          onclick={(event: MouseEvent) => onRemove(event, data, removal, onChange)}
         >
           Delete
         </AlertDialogAction>

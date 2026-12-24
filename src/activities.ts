@@ -18,6 +18,7 @@ import {
   addDays,
   hasOutcome,
   isKind,
+  isSystem,
   kindWord,
   sameSubject,
   subjectKey,
@@ -85,13 +86,39 @@ export interface PinnedSubject {
   rowId: string;
 }
 
-/* What an activity is, checked. */
-function checkedKind(kind: unknown): ActivityKind {
+/**
+ * What a person logs, checked: one of the four kinds of the log form.
+ *
+ * @server
+ */
+export function loggedKind(kind: unknown): ActivityKind {
   if (!isKind(kind)) {
     throw new ValidationError("An activity is a call, a meeting, a note or an email.");
   }
 
   return kind;
+}
+
+/* What an activity is, checked: a kind a person logs, or a system entry. */
+function checkedKind(kind: unknown): ActivityKind {
+  return kind === ActivityKind.System ? kind : loggedKind(kind);
+}
+
+/**
+ * Throws for a system entry. The app's code wrote it about something that
+ * happened, so no change is made to it, by a person or by a function.
+ *
+ * @server
+ */
+export function refuseSystem(entry: { kind: ActivityKind }): void {
+  if (isSystem(entry)) {
+    throw new ValidationError("An update is written by the app and cannot be changed.");
+  }
+}
+
+/* The clause that keeps what people logged and leaves the system entries out. */
+function loggedByPeople(): Sql {
+  return sql`a.kind <> ${ActivityKind.System}::crmActivities.activityKind`;
 }
 
 /* When an activity happened: an instant that is not after now. */
@@ -208,7 +235,10 @@ export function findActivity(id: string): Activity {
  * app's own code: a seed, an import, or a job that logs an email the app
  * sent. With no occurredAt it happened now, and with no doneByUserId the
  * person who logged it did it. Every open timeline of a record it is about
- * shows it at once.
+ * shows it at once. It is the one function that writes a system entry: a
+ * line such as "Moved to Proposal by Imogen", with the person who caused it
+ * as loggedByUserId. A system entry is drawn quietly, is never changed, and
+ * is left out of the counts and of `latestActivityAt`.
  *
  * @server
  */
@@ -248,8 +278,8 @@ export function recordActivity(input: NewActivity, pinned?: PinnedSubject): Acti
 }
 
 /**
- * Changes an activity with no access check, for an app's own code. A field
- * left out keeps its value. A call or a meeting that becomes a note or an
+ * Changes an activity with no access check, for an app's own code. A
+ * system entry is refused. A field left out keeps its value. A call or a meeting that becomes a note or an
  * email loses its duration and its outcome, and a call that becomes a
  * meeting loses its outcome, unless the changes give new ones. subjects
  * replaces the records the activity is about. Two changes to one activity
@@ -273,7 +303,10 @@ export function changeActivity(id: string, changes: ActivityChanges, pinned?: Pi
     `.firstOrThrow("No activity has that id.");
 
     const stored = findActivity(id);
-    const kind = changes.kind === undefined ? stored.kind : checkedKind(changes.kind);
+
+    refuseSystem(stored);
+
+    const kind = changes.kind === undefined ? stored.kind : loggedKind(changes.kind);
     const kept = kind === stored.kind;
     const duration = changes.durationMinutes === undefined && hasOutcome(kind)
       ? stored.durationMinutes
@@ -407,7 +440,7 @@ export function logActivity(input: Omit<NewActivity, "loggedByUserId">): Activit
     throw new ValidationError("Nobody is signed in to log this activity.");
   }
 
-  return recordActivity({ ...input, subjects, loggedByUserId: me });
+  return recordActivity({ ...input, kind: loggedKind(input.kind), subjects, loggedByUserId: me });
 }
 
 /**
@@ -439,6 +472,7 @@ export function deleteActivity(id: string): void {
     activity: { loggedByUserId: stored.loggedByUserId, doneByUserId: stored.doneByUserId },
   });
 
+  refuseSystem(stored);
   removeActivity(stored.id);
 }
 
@@ -457,6 +491,8 @@ function activityFilter(filter: ActivityFilter): Sql {
 
   if (filter.kind !== undefined) {
     filters.push(sql`a.kind = ${checkedKind(filter.kind)}::crmActivities.activityKind`);
+  } else {
+    filters.push(loggedByPeople());
   }
 
   if (filter.doneByUserId !== undefined) {
@@ -576,7 +612,8 @@ export function listActivitiesPage(filter: ActivityFilter, page: number, pageSiz
 /**
  * When the latest activity about each record happened, by the record's id,
  * for many records of one kind in one query. A record with no activity has
- * no entry. A deals board reads it to mark the deals nobody has touched.
+ * no entry. A system entry is no activity here: a deal the app moved is
+ * not a deal somebody called. A deals board reads it to mark the deals nobody has touched.
  *
  * @server
  */
@@ -598,6 +635,7 @@ export function latestActivityAt(kind: string, ids: string[]): Record<string, Da
     where
       s.subjectKind = ${first.kind}
       and s.subjectId = any(${ids.map((id) => checkedId(id, "A record"))}::uuid[])
+      and ${loggedByPeople()}
     group by s.subjectId
   `.all();
 
@@ -633,6 +671,7 @@ export function countByKind(fromOn: string, toOn: string): KindCount[] {
     where
       a.occurredAt >= ${range.from}
       and a.occurredAt < ${range.to}
+      and ${loggedByPeople()}
     group by a.kind
     order by
       count(*) desc,
@@ -657,6 +696,7 @@ export function countByUser(fromOn: string, toOn: string): UserCount[] {
     where
       a.occurredAt >= ${range.from}
       and a.occurredAt < ${range.to}
+      and ${loggedByPeople()}
     group by a.doneByUserId
     order by
       count(*) desc,
@@ -683,6 +723,7 @@ export function countByDay(fromOn: string, toOn: string): DayCount[] {
     left join crmActivities.activities a
       on a.occurredAt >= ${range.from}
       and a.occurredAt < ${range.to}
+      and ${loggedByPeople()}
       and (a.occurredAt at time zone ${zone})::date = days.day::date
     group by days.day
     order by days.day

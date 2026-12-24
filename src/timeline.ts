@@ -1,5 +1,14 @@
 import { LiveTable, Sql, ValidationError, db, sql } from "@elements/app";
-import { PinnedSubject, changeActivity, namesOf, recordActivity, removeActivity, serverZone } from "./activities";
+import {
+  PinnedSubject,
+  changeActivity,
+  loggedKind,
+  namesOf,
+  recordActivity,
+  refuseSystem,
+  removeActivity,
+  serverZone,
+} from "./activities";
 import { checkedId, checkedSubject, checkedDay, required } from "./checks";
 import {
   TIMELINE_PAGE_SIZE,
@@ -19,6 +28,7 @@ import {
   TimelineDetails,
   TimelineEntry,
   isStamp,
+  isSystem,
   localStamp,
   peopleKey,
   sameSubject,
@@ -130,7 +140,7 @@ function logEntry(item: Partial<TimelineEntry>): TimelineEntry {
   return db.tx(() => {
     const activity = recordActivity(
       {
-        kind: item.kind!,
+        kind: loggedKind(item.kind),
         occurredAt: instantOf(item.occurredOn, item.occurredTime),
         loggedByUserId: me,
         doneByUserId: item.doneByUserId ?? me,
@@ -195,6 +205,7 @@ function deleteEntry(item: TimelineEntry): void {
 
   authorize(CrmActivitiesAction.Change, { activity: peopleOf(stored) });
 
+  refuseSystem(stored);
   removeActivity(stored.activityId);
 }
 
@@ -232,7 +243,8 @@ function detailsOf(rows: TimelineEntry[]): TimelineDetails {
 
     const people = peopleOf(row);
 
-    if (changeable[peopleKey(people)] === undefined) {
+    // Nobody changes a system entry, so the hook is not asked about one.
+    if (!isSystem(row) && changeable[peopleKey(people)] === undefined) {
       changeable[peopleKey(people)] = allowed(CrmActivitiesAction.Change, { activity: people });
     }
   }

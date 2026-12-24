@@ -16,10 +16,12 @@ create schema if not exists crmActivities;
 
 -- call is a phone or video call. meeting is a meeting in person or online.
 -- note is something a person wrote down. email is an email a person sent or
--- received and logged here: nothing in this schema sends one.
+-- received and logged here: nothing in this schema sends one. system is a
+-- line the app's own code wrote about something that happened to a record,
+-- such as a deal moved to another stage: no person logs or changes one.
 do $$
 begin
-  create type crmActivities.activityKind as enum ('call', 'meeting', 'note', 'email');
+  create type crmActivities.activityKind as enum ('call', 'meeting', 'note', 'email', 'system');
 exception
   when duplicate_object then null;
 end;
@@ -51,7 +53,7 @@ create table if not exists crmActivities.outcomes (
   -- that have it keep it. Null is an outcome that is offered.
   archivedAt timestamptz,
 
-  -- Of the four kinds of the enum, only these two have outcomes.
+  -- Of the kinds of the enum, only these two have outcomes.
   constraint outcomesKind check (kind = 'call' or kind = 'meeting'),
   constraint outcomesNameGiven check (btrim(name) <> ''),
   constraint outcomesPosition check (position >= 1),

@@ -8,6 +8,7 @@ import {
   formatDuration,
   formatTime,
   isLongBody,
+  isSystem,
   kindIcon,
   kindName,
   userName,
@@ -48,7 +49,8 @@ function foldLabel(open: boolean): string {
  * time, who did it, its body and the records it is about. A long body is
  * folded to three lines with a button that opens it. about is the records
  * to show as links. The actions slot holds the controls of the row, at the
- * end of the subject's line.
+ * end of the subject's line. A system entry is one quiet line: a dot, its
+ * subject in small grey text and the time.
  */
 <ActivityEntry (
   entry: ActivityFacts,
@@ -56,7 +58,7 @@ function foldLabel(open: boolean): string {
   about: AboutLink[] = [],
   private open: boolean = false,
 )>
-  <div class="crm-activities-entry" data-kind={entry.kind}>
+  <div class={["crm-activities-entry", isSystem(entry) && "is-system"]} data-kind={entry.kind}>
     <span class="crm-activities-entry-icon" aria-hidden="true">
       <Icon name={kindIcon(entry.kind)} size={16} />
     </span>
@@ -71,7 +73,7 @@ function foldLabel(open: boolean): string {
         </div>
       </div>
 
-      <p class="crm-activities-entry-meta">{facts(entry, users)}</p>
+      <p e:if={!isSystem(entry)} class="crm-activities-entry-meta">{facts(entry, users)}</p>
 
       <p
         e:if={entry.body !== null}

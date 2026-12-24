@@ -1,5 +1,5 @@
 import { ForbiddenError, NotFoundError, ValidationError, test, assert, equal, throws, db, uuidv7 } from "@elements/app";
-import { findActivity, listActivitiesPage } from "./activities";
+import { findActivity, listActivitiesPage, recordActivity } from "./activities";
 import { TIMELINE_PAGE_SIZE } from "./configure";
 import {
   ActivityKind,
@@ -265,6 +265,37 @@ test("timeline", () => {
 
     equal(loadTimeline(person).entries.toArray().length, 0);
     equal(loadTimeline(company).entries.toArray().length, 0);
+  });
+
+  test("a system entry is on the timeline, and a view cannot log, change or delete one", () => {
+    setUp();
+
+    const deal = record("deal");
+
+    recordActivity({
+      kind: ActivityKind.System,
+      loggedByUserId: ADA.id,
+      subject: "Marked won",
+      subjects: [deal],
+    });
+
+    const data = loadTimeline(deal);
+    const [system] = data.entries.toArray();
+
+    equal(system.kind, ActivityKind.System);
+    equal(data.details.changeable, {});
+
+    const refusals = [
+      throws(() => data.entries.insert(typed({ kind: ActivityKind.System }))),
+      throws(() => data.entries.update({ ...system, subject: "Rewritten" })),
+      throws(() => data.entries.delete(system)),
+    ];
+
+    for (const err of refusals) {
+      assert(err instanceof ValidationError, `threw ${err}`);
+    }
+
+    equal(subjectsOf(loadTimeline(deal).entries.toArray()), ["Marked won"]);
   });
 
   test("a view cannot change or delete a row of another record's timeline", () => {

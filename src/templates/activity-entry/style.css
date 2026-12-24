@@ -115,6 +115,23 @@
     white-space: nowrap;
   }
 
+  /* A system entry, which the app wrote: a dot on the rail with no circle,
+     and its subject smaller and greyer than what a person logged. */
+  .crm-activities-entry.is-system .crm-activities-entry-icon {
+    border-color: transparent;
+  }
+
+  .crm-activities-entry.is-system .crm-activities-entry-subject {
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-regular);
+  }
+
+  .crm-activities-entry.is-system .crm-activities-entry-body {
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
   /* Kind, person, duration and outcome on one quiet line. */
   .crm-activities-entry-meta {
     margin: 0;

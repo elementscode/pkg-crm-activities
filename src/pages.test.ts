@@ -142,7 +142,7 @@ test("pages", () => {
     const data = outcomesLoad(request(), RESPONSE);
     const page = clean(new Outcomes({ data }).toHtml());
 
-    equal(data.title, "Outcomes");
+    equal(data.title, "Activity Outcomes");
     assert(page.includes("Call outcomes"), "the calls");
     assert(page.includes("Meeting outcomes"), "the meetings");
     assert(page.includes("Left voicemail"), "an outcome");
@@ -170,6 +170,58 @@ test("pages", () => {
     assert(page.includes("No earlier activity."), "the end of the timeline");
     equal(page.includes("Next step"), false);
     equal(hrefs(page), [`/y-company/${company.id}`]);
+  });
+
+  test("a system entry is one quiet line with no buttons, and the timeline then offers to hide them", () => {
+    setUp();
+
+    const deal = record("deal");
+
+    note(deal, { subject: "A person's note" });
+
+    const plain = clean(new ActivityTimeline({ data: loadTimeline(deal), links: LINKS }).toHtml());
+
+    equal(plain.includes("Show updates"), false);
+
+    recordActivity({
+      kind: ActivityKind.System,
+      loggedByUserId: ADA.id,
+      subject: "Moved to Proposal by Ada Park",
+      subjects: [deal],
+    });
+
+    const page = clean(new ActivityTimeline({ data: loadTimeline(deal), links: LINKS }).toHtml());
+
+    assert(page.includes("Moved to Proposal by Ada Park"), "the system entry is drawn");
+    assert(page.includes("is-system"), "as a quiet line");
+    assert(page.includes("Show updates"), "the checkbox that hides them");
+    equal(page.split("Edit A person").length - 1, 1);
+    equal(page.includes("Edit Moved to Proposal"), false);
+    equal(page.includes("Delete Moved to Proposal"), false);
+    equal(page.includes("Update ·"), false);
+  });
+
+  test("the activities page leaves the system entries out until its kind filter asks for them", () => {
+    setUp();
+
+    const company = record();
+    const text = word();
+
+    note(company, { subject: `Note ${text}` });
+    recordActivity({
+      kind: ActivityKind.System,
+      loggedByUserId: ADA.id,
+      subject: `Marked won ${text}`,
+      subjects: [company],
+    });
+
+    const every = activitiesLoad(request({}, { q: text }), RESPONSE);
+    const updates = activitiesLoad(request({}, { q: text, kind: "system" }), RESPONSE);
+
+    equal(every.rows.map((row) => row.subject), [`Note ${text}`]);
+    equal(updates.filter.kind, "system");
+    equal(updates.rows.map((row) => row.subject), [`Marked won ${text}`]);
+    assert(clean(new Activities({ data: updates, links: LINKS }).toHtml()).includes("Updates"), "the choice");
   });
 
   test("a timeline with no activity says so, and a person who may not log has no form", () => {

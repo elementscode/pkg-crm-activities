@@ -11,10 +11,31 @@
     container-type: inline-size;
   }
 
+  /* The heading, and at the end of its line the checkbox that hides the
+     system entries. The line is as tall as the checkbox's label whether or
+     not it is drawn, so the first system entry to arrive moves nothing. */
+  .crm-activities-timeline-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: var(--control-height-sm);
+  }
+
   .crm-activities-timeline-title {
     margin: 0;
     font-size: var(--text-lg);
     font-weight: var(--weight-semibold);
+  }
+
+  .crm-activities-timeline-updates {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-2);
+    margin-inline-start: auto;
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
   }
 
   /* The log form, in a hairline box. */
@@ -53,6 +74,18 @@
 
   .crm-activities-timeline-field {
     flex: 1 1 9rem;
+    min-width: 0;
+  }
+
+  /* A person's full name needs the room, and a number of minutes needs
+     little, so the name is never cut by the select's arrow. */
+  .crm-activities-timeline-person {
+    flex: 2 1 12rem;
+    min-width: 0;
+  }
+
+  .crm-activities-timeline-minutes {
+    flex: 0 0 5.5rem;
     min-width: 0;
   }
 

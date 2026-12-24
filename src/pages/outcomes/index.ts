@@ -21,7 +21,7 @@ export default function load(req: Request, res: Response): OutcomesData {
   authorize(CrmActivitiesAction.ManageOutcomes);
 
   return {
-    title: "Outcomes",
+    title: "Activity Outcomes",
     outcomes: listOutcomes(),
   };
 }

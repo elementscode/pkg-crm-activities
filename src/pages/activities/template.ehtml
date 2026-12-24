@@ -9,6 +9,7 @@ import { ToolbarForm } from "@elements/ui/toolbar";
 import {
   ACTIVITY_KINDS,
   AboutLink,
+  ActivityKind,
   ActivityRow,
   UserOption,
   activityCount,
@@ -30,8 +31,10 @@ interface DayGroup {
   rows: ActivityRow[];
 }
 
+/* The kinds a person logs, and last the system entries, which the list
+   leaves out until they are asked for. */
 const KIND_CHOICES: Choice[] = [{ value: "", label: "Every kind" }].concat(
-  ACTIVITY_KINDS.map((kind) => ({ value: kind, label: `${kindName(kind)}s` })),
+  [...ACTIVITY_KINDS, ActivityKind.System].map((kind) => ({ value: kind, label: `${kindName(kind)}s` })),
 );
 
 const PERIOD_CHOICES: Choice[] = [
@@ -120,7 +123,6 @@ function aboutOf(row: ActivityRow, links: ActivitiesLinks): AboutLink[] {
 <Activities (data: ActivitiesData, links: ActivitiesLinks)>
   <div class="crm-activities-activities stack is-lg">
     <PageHeader
-      label="Sales"
       title={data.title}
       description="Every call, meeting, note and email the team logged, the latest first."
     />

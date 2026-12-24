@@ -4,6 +4,7 @@ import {
   countByDay,
   countByKind,
   countByUser,
+  deleteActivity,
   findActivity,
   forgetSubject,
   latestActivityAt,
@@ -11,6 +12,7 @@ import {
   logActivity,
   recordActivity,
   removeActivity,
+  updateActivity,
 } from "./activities";
 import { ActivityKind, addDays, localStamp, stampDay } from "./models";
 import { offeredOutcomes } from "./outcomes";
@@ -214,6 +216,73 @@ test("activities", () => {
     setUp({ currentUserId: () => null });
 
     invalid(() => logActivity({ kind: ActivityKind.Note, subject: "x", subjects: [company] }), "Nobody is signed in");
+  });
+
+  test("a system entry is written by recordActivity alone, and nothing changes it", () => {
+    setUp();
+
+    const deal = record("deal");
+    const moved = recordActivity({
+      kind: ActivityKind.System,
+      loggedByUserId: BEN.id,
+      subject: "Moved to Proposal by Ben Ortiz",
+      subjects: [deal],
+    });
+
+    equal(findActivity(moved.id).kind, ActivityKind.System);
+    equal(moved.loggedByUserId, BEN.id);
+
+    invalid(() => logActivity({ kind: ActivityKind.System, subject: "x", subjects: [deal] }), "An activity is");
+    invalid(() => changeActivity(moved.id, { subject: "Rewritten" }), "cannot be changed");
+    invalid(() => updateActivity(moved.id, { subject: "Rewritten" }), "cannot be changed");
+    invalid(() => deleteActivity(moved.id), "cannot be changed");
+    invalid(() => changeActivity(note(deal).id, { kind: ActivityKind.System }), "An activity is");
+    invalid(
+      () => recordActivity({
+        kind: ActivityKind.System,
+        loggedByUserId: ADA.id,
+        subject: "x",
+        durationMinutes: 5,
+        subjects: [deal],
+      }),
+      "Only a call or a meeting",
+    );
+
+    equal(findActivity(moved.id).subject, "Moved to Proposal by Ben Ortiz");
+
+    // The app's own code may take back what it wrote.
+    removeActivity(moved.id);
+    assert(throws(() => findActivity(moved.id)) instanceof NotFoundError, "removed");
+  });
+
+  test("a system entry is no activity of a person: the counts, the latest and the list leave it out", () => {
+    setUp();
+
+    // A period of its own, far from the other tests' rows.
+    const day = "2020-06-15";
+    const deal = record("deal");
+    const called = note(deal, { occurredAt: new Date(`${day}T09:00:00`) });
+
+    recordActivity({
+      kind: ActivityKind.System,
+      occurredAt: new Date(`${day}T15:00:00`),
+      loggedByUserId: BEN.id,
+      subject: "Marked won",
+      subjects: [deal],
+    });
+
+    equal(countByKind(day, day), [{ kind: ActivityKind.Note, count: 1 }]);
+    equal(countByUser(day, day), [{ userId: ADA.id, count: 1 }]);
+    equal(countByDay(day, day), [{ day, count: 1 }]);
+    equal(latestActivityAt("deal", [deal.id])[deal.id].getTime(), called.occurredAt.getTime());
+
+    const logged = listActivitiesPage({ subject: deal }, 1, 10);
+    const updates = listActivitiesPage({ subject: deal, kind: ActivityKind.System }, 1, 10);
+
+    equal(logged.total, 1);
+    equal(logged.rows.map((row) => row.subject), ["Asked about pricing"]);
+    equal(updates.total, 1);
+    equal(updates.rows.map((row) => row.subject), ["Marked won"]);
   });
 
   test("the list is the latest first, a page at a time, with names, the outcome and the server's day", () => {

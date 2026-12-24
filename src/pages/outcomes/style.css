@@ -1,6 +1,13 @@
 @layer reset, tokens, base, components, templates, utilities, overrides;
 
 @layer templates {
+  /* The lists are as wide as a line of text reads well, not as wide as the
+     window. */
+  .crm-activities-outcomes {
+    max-width: 52rem;
+    min-width: 0;
+  }
+
   /* The name of a group of outcomes, over its list. */
   .crm-activities-outcomes-kind {
     margin: 0;
