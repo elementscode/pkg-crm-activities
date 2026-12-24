@@ -1,5 +1,5 @@
 import { NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
-import { isId, required } from "./checks";
+import { isId, required, sentId } from "./checks";
 import { authorize } from "./configure";
 import {
   ActivityKind,
@@ -173,9 +173,14 @@ export function recordOutcome(input: NewOutcome): Outcome {
  * @rpc
  */
 export function saveOutcome(input: NewOutcome): OutcomeWithUse[] {
+  // The id is read once, here, and a value that is not an id is refused
+  // before the hook is asked. The outcome is stored with this value and
+  // never with the one the browser sent.
+  const id = input.id === undefined ? undefined : sentId(input.id, "No outcome has that id.");
+
   authorize(CrmActivitiesAction.ManageOutcomes);
 
-  recordOutcome(input);
+  recordOutcome({ ...input, id });
 
   return listOutcomes();
 }
@@ -188,12 +193,14 @@ export function saveOutcome(input: NewOutcome): OutcomeWithUse[] {
  * @rpc
  */
 export function removeOutcome(id: string): OutcomeWithUse[] {
+  const outcomeId = sentId(id, "No outcome has that id.");
+
   authorize(CrmActivitiesAction.ManageOutcomes);
 
   db.tx(() => {
     lockOutcomes();
 
-    const stored = readOutcome(id);
+    const stored = readOutcome(outcomeId);
 
     // The lock on the outcome waits for a writer that is giving it to an
     // activity. The count is a statement of its own, so it reads after the
@@ -237,9 +244,11 @@ export function removeOutcome(id: string): OutcomeWithUse[] {
  * @rpc
  */
 export function restoreOutcome(id: string): OutcomeWithUse[] {
+  const outcomeId = sentId(id, "No outcome has that id.");
+
   authorize(CrmActivitiesAction.ManageOutcomes);
 
-  const stored = readOutcome(id);
+  const stored = readOutcome(outcomeId);
 
   db.query`
     update crmActivities.outcomes o
@@ -258,6 +267,8 @@ export function restoreOutcome(id: string): OutcomeWithUse[] {
  * @rpc
  */
 export function moveOutcome(id: string, by: -1 | 1): OutcomeWithUse[] {
+  const outcomeId = sentId(id, "No outcome has that id.");
+
   authorize(CrmActivitiesAction.ManageOutcomes);
 
   if (by !== -1 && by !== 1) {
@@ -267,7 +278,7 @@ export function moveOutcome(id: string, by: -1 | 1): OutcomeWithUse[] {
   db.tx(() => {
     lockOutcomes();
 
-    const stored = readOutcome(id);
+    const stored = readOutcome(outcomeId);
     const before = by === -1;
 
     const neighbor = db.query<{ id: string; position: number }>`

@@ -11,7 +11,7 @@ import {
   removeActivity,
   serverZone,
 } from "./activities";
-import { checkedId, checkedSubject, checkedDay, required } from "./checks";
+import { checkedId, checkedSubject, checkedSubjects, checkedDay, required, sentDoer, sentOutcome } from "./checks";
 import {
   TIMELINE_PAGE_SIZE,
   allowed,
@@ -114,10 +114,10 @@ function subjectOf(item: Partial<TimelineEntry>): SubjectRef {
    action about the record with no activity. A person it refuses, such as
    one who changes only their own entries, gets the ForbiddenError another
    person's entry gives, so the answer does not say whether the id names an
-   entry. Only a person it allows gets the NotFoundError. */
-function readEntry(rowId: unknown, subject: SubjectRef): TimelineEntry {
-  const id = checkedId(rowId, "An entry of a timeline");
-  const entry = db.query<TimelineEntry>(entrySelect(sql`s.id = ${id} and ${ofSubject(subject)}`, true)).first();
+   entry. Only a person it allows gets the NotFoundError. The id is one
+   `checkedId` returned. */
+function readEntry(rowId: string, subject: SubjectRef): TimelineEntry {
+  const entry = db.query<TimelineEntry>(entrySelect(sql`s.id = ${rowId} and ${ofSubject(subject)}`, true)).first();
 
   if (!entry) {
     authorize(CrmActivitiesAction.Change, { subject });
@@ -195,14 +195,19 @@ function subjectsOf(item: Partial<TimelineEntry>, subject: SubjectRef): SubjectR
 /* Logs the activity a timeline's log form sent, as the current user, and
    gives its next step, when it has one, to the app. */
 function logEntry(item: Partial<TimelineEntry>): TimelineEntry {
+  // Every id of the row is read once, here, and a value that is not an id
+  // is refused before the hook is asked. Every line below uses these values
+  // and never the ones the browser sent.
   const subject = subjectOf(item);
+  const subjects = checkedSubjects(subjectsOf(item, subject));
+  const pinned: PinnedSubject = { subject, rowId: checkedId(item.id, "An entry of a timeline") };
+  const doneByUserId = sentDoer(item.doneByUserId);
+  const outcomeId = sentOutcome(item.outcomeId);
 
   authorize(CrmActivitiesAction.Log, { subject });
 
   // Every other record the row names gets the activity on its timeline
   // too, so each one is asked for like the timeline's own.
-  const subjects = subjectsOf(item, subject);
-
   authorizeAdded([subject], subjects);
 
   const me = currentUser();
@@ -211,9 +216,7 @@ function logEntry(item: Partial<TimelineEntry>): TimelineEntry {
     throw new ValidationError("Nobody is signed in to log this activity.");
   }
 
-  authorizeDoer(item.doneByUserId, me);
-
-  const pinned: PinnedSubject = { subject, rowId: checkedId(item.id, "An entry of a timeline") };
+  authorizeDoer(doneByUserId, me);
 
   return db.tx(() => {
     const activity = recordActivity(
@@ -221,11 +224,11 @@ function logEntry(item: Partial<TimelineEntry>): TimelineEntry {
         kind: loggedKind(item.kind),
         occurredAt: instantOf(item.occurredOn, item.occurredTime),
         loggedByUserId: me,
-        doneByUserId: item.doneByUserId ?? me,
+        doneByUserId: doneByUserId ?? me,
         subject: item.subject ?? "",
         body: item.body,
         durationMinutes: item.durationMinutes,
-        outcomeId: item.outcomeId,
+        outcomeId,
         subjects,
       },
       pinned,
@@ -261,23 +264,30 @@ function unreadable(stored: TimelineEntry, own: SubjectRef): SubjectRef[] {
 function changeEntry(item: TimelineEntry): TimelineEntry {
   requireUser();
 
+  // Every id of the row is read once, here, before the entry is looked for
+  // and the hook is asked. Every line below uses these values and never the
+  // ones the browser sent.
   const subject = subjectOf(item);
-  const stored = readEntry(item.id, subject);
+  const rowId = checkedId(item.id, "An entry of a timeline");
+  const named = checkedSubjects(subjectsOf(item, subject));
+  const doneByUserId = sentDoer(item.doneByUserId);
+  const outcomeId = sentOutcome(item.outcomeId);
+  const stored = readEntry(rowId, subject);
 
   authorize(CrmActivitiesAction.Change, { activity: peopleOf(stored) });
 
-  const subjects = [...subjectsOf(item, subject), ...unreadable(stored, subject)];
+  const subjects = [...named, ...unreadable(stored, subject)];
 
   authorizeAdded(stored.subjects, subjects);
-  authorizeDoer(item.doneByUserId, currentUser(), stored.doneByUserId);
+  authorizeDoer(doneByUserId, currentUser(), stored.doneByUserId);
 
   const changes: ActivityChanges = {
     kind: item.kind,
-    doneByUserId: item.doneByUserId,
+    doneByUserId,
     subject: item.subject,
     body: item.body,
     durationMinutes: item.durationMinutes,
-    outcomeId: item.outcomeId,
+    outcomeId,
     subjects,
   };
 
@@ -296,7 +306,10 @@ function changeEntry(item: TimelineEntry): TimelineEntry {
 function deleteEntry(item: TimelineEntry): void {
   requireUser();
 
-  const stored = readEntry(item.id, subjectOf(item));
+  // The record and the row's id are read once, here, before the entry is
+  // looked for and the hook is asked.
+  const subject = subjectOf(item);
+  const stored = readEntry(checkedId(item.id, "An entry of a timeline"), subject);
 
   authorize(CrmActivitiesAction.Change, { activity: peopleOf(stored) });
 
@@ -389,9 +402,13 @@ function doersOf(users: UserOption[], me: string | null): UserOption[] {
  * @server
  */
 export function loadTimeline(subject: SubjectRef): TimelineData {
-  authorize(CrmActivitiesAction.Read, { subject });
-
+  // The record is read once, here, and a value that is not a record is
+  // refused before the hook is asked. The hook is asked about the record
+  // the timeline is then read for.
   const ref = checkedSubject(subject);
+
+  authorize(CrmActivitiesAction.Read, { subject: ref });
+
   const me = currentUser();
 
   const entries = timelineEntries.view(
@@ -424,10 +441,12 @@ export function loadTimeline(subject: SubjectRef): TimelineData {
  * @rpc
  */
 export function timelineDetails(subject: SubjectRef, rowIds: string[]): TimelineDetails {
-  authorize(CrmActivitiesAction.Read, { subject });
-
+  // The record and the ids are read once, here, and a value that is not an
+  // id is refused before the hook is asked.
   const ref = checkedSubject(subject);
   const ids = rowIds.map((id) => checkedId(id, "An entry of a timeline"));
+
+  authorize(CrmActivitiesAction.Read, { subject: ref });
 
   if (ids.length === 0) {
     return { names: {}, changeable: {}, about: {} };

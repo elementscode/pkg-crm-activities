@@ -1,5 +1,16 @@
 import { ForbiddenError, NotFoundError, Sql, ValidationError, db, sql, uuidv7 } from "@elements/app";
-import { checkedDay, checkedId, checkedSubject, checkedSubjects, isId, required, typed } from "./checks";
+import {
+  checkedDay,
+  checkedId,
+  checkedSubject,
+  checkedSubjects,
+  isId,
+  required,
+  sentDoer,
+  sentId,
+  sentOutcome,
+  typed,
+} from "./checks";
 import { authorize, currentUser, requireUser, subjectLabels, userOptions } from "./configure";
 import {
   Activity,
@@ -428,7 +439,12 @@ export function forgetSubject(subject: SubjectRef): number {
  * @rpc
  */
 export function logActivity(input: Omit<NewActivity, "loggedByUserId">): Activity {
+  // Every id is read once, here, and a value that is not an id is refused
+  // before the hook is asked. Every line below uses these values and never
+  // the ones the browser sent.
   const subjects = checkedSubjects(input.subjects);
+  const doneByUserId = sentDoer(input.doneByUserId);
+  const outcomeId = sentOutcome(input.outcomeId);
 
   for (const subject of subjects) {
     authorize(CrmActivitiesAction.Log, { subject });
@@ -440,9 +456,16 @@ export function logActivity(input: Omit<NewActivity, "loggedByUserId">): Activit
     throw new ValidationError("Nobody is signed in to log this activity.");
   }
 
-  authorizeDoer(input.doneByUserId, me);
+  authorizeDoer(doneByUserId, me);
 
-  return recordActivity({ ...input, kind: loggedKind(input.kind), subjects, loggedByUserId: me });
+  return recordActivity({
+    ...input,
+    kind: loggedKind(input.kind),
+    subjects,
+    doneByUserId,
+    outcomeId,
+    loggedByUserId: me,
+  });
 }
 
 /**
@@ -497,20 +520,20 @@ export function authorizeAdded(stored: SubjectRef[], subjects: SubjectRef[] | un
   }
 }
 
-/* The activity a browser named by id, for a change. For an id no activity
-   has, the hook is asked for the Change action with no activity. A person
-   it refuses, such as one who changes only their own entries, gets the
-   ForbiddenError another person's activity gives, so the answer does not
-   say whether the id names an activity. Only a person it allows gets the
-   NotFoundError. The caller then asks the hook about the activity returned. */
+/* The activity a browser named by id, for a change. The id is one `sentId`
+   returned: a value that is not an id never reaches here. For an id no
+   activity has, the hook is asked for the Change action with no activity. A
+   person it refuses, such as one who changes only their own entries, gets
+   the ForbiddenError another person's activity gives, so the answer does
+   not say whether the id names an activity. Only a person it allows gets
+   the NotFoundError. The caller then asks the hook about the activity
+   returned. */
 function activityNamed(id: string): Activity {
-  const stored = isId(id)
-    ? db.query<Activity>`
-      select ${activityColumns()}
-      from crmActivities.activities a
-      where a.id = ${id}
-    `.first()
-    : undefined;
+  const stored = db.query<Activity>`
+    select ${activityColumns()}
+    from crmActivities.activities a
+    where a.id = ${id}
+  `.first();
 
   if (!stored) {
     authorize(CrmActivitiesAction.Change);
@@ -531,16 +554,28 @@ function activityNamed(id: string): Activity {
 export function updateActivity(id: string, changes: ActivityChanges): Activity {
   requireUser();
 
-  const stored = activityNamed(id);
+  // Every id is read once, here, before the activity is looked for and the
+  // hook is asked. Every line below uses these values and never the ones
+  // the browser sent.
+  const activityId = sentId(id, "No activity has that id.");
+
+  const sent: ActivityChanges = {
+    ...changes,
+    subjects: changes.subjects === undefined ? undefined : checkedSubjects(changes.subjects),
+    doneByUserId: sentDoer(changes.doneByUserId),
+    outcomeId: sentOutcome(changes.outcomeId),
+  };
+
+  const stored = activityNamed(activityId);
 
   authorize(CrmActivitiesAction.Change, {
     activity: { loggedByUserId: stored.loggedByUserId, doneByUserId: stored.doneByUserId },
   });
 
-  authorizeAdded(stored.subjects, changes.subjects);
-  authorizeDoer(changes.doneByUserId, currentUser(), stored.doneByUserId);
+  authorizeAdded(stored.subjects, sent.subjects);
+  authorizeDoer(sent.doneByUserId, currentUser(), stored.doneByUserId);
 
-  return changeActivity(stored.id, changes);
+  return changeActivity(stored.id, sent);
 }
 
 /**
@@ -552,7 +587,7 @@ export function updateActivity(id: string, changes: ActivityChanges): Activity {
 export function deleteActivity(id: string): void {
   requireUser();
 
-  const stored = activityNamed(id);
+  const stored = activityNamed(sentId(id, "No activity has that id."));
 
   authorize(CrmActivitiesAction.Change, {
     activity: { loggedByUserId: stored.loggedByUserId, doneByUserId: stored.doneByUserId },
