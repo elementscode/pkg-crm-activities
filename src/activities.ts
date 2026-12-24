@@ -142,11 +142,14 @@ function checkedOutcome(kind: ActivityKind, outcomeId: string | null | undefined
     throw new ValidationError("Only a call or a meeting has an outcome.");
   }
 
+  // The outcome is held until the activity is written, so an admin who
+  // removes it at the same moment waits and then finds it in use.
   const outcome = isId(outcomeId)
     ? db.query<{ kind: ActivityKind }>`
         select o.kind
         from crmActivities.outcomes o
         where o.id = ${outcomeId}
+        for key share
       `.first()
     : undefined;
 

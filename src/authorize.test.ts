@@ -1,0 +1,286 @@
+import { ForbiddenError, test, assert, equal, throws, db, uuidv7 } from "@elements/app";
+import { deleteActivity, logActivity, recordActivity, updateActivity } from "./activities";
+import { allowed, configure } from "./configure";
+import { ActivityKind, CrmActivitiesAction, localStamp, stampDay, stampTime } from "./models";
+import { listOutcomes, moveOutcome, recordOutcome, removeOutcome, restoreOutcome, saveOutcome } from "./outcomes";
+import activitiesLoad from "./pages/activities";
+import outcomesLoad from "./pages/outcomes";
+import { loadTimeline, timelineDetails } from "./timeline";
+import { ADA, RESPONSE, allowOnly, note, record, request, setUp } from "./test-data";
+
+const ACTIONS = [
+  CrmActivitiesAction.Read,
+  CrmActivitiesAction.ReadAll,
+  CrmActivitiesAction.Log,
+  CrmActivitiesAction.Change,
+  CrmActivitiesAction.ManageOutcomes,
+];
+
+type Calls = Record<string, () => unknown>;
+
+/* The rows the guarded functions act on, and an open timeline. They are
+   made with every action allowed, before the hook under test is set, so
+   they exist whatever that hook refuses. */
+function rows() {
+  setUp();
+
+  const company = record();
+  const first = note(company, { subject: "First" });
+  const second = note(company, { subject: "Second", occurredAt: new Date(Date.now() - 7200000) });
+  const third = note(company, { subject: "Third", occurredAt: new Date(Date.now() - 9000000) });
+  const view = loadTimeline(company).entries;
+  const spare = recordOutcome({ kind: ActivityKind.Call, name: `Spare ${uuidv7()}` });
+
+  return { company, first, second, third, view, spare };
+}
+
+type Rows = ReturnType<typeof rows>;
+
+/* How many rows each table holds and when a row was last changed, so a
+   refused write that still wrote is seen. */
+function counts(): unknown {
+  return db.query`
+    select
+      (select count(*) from crmActivities.activities)::int as activities,
+      (select count(*) from crmActivities.activitySubjects)::int as subjects,
+      (select count(*) from crmActivities.outcomes)::int as outcomes,
+      (select max(updatedAt) from crmActivities.activities) as activityChangedAt,
+      (select max(updatedAt) from crmActivities.outcomes) as outcomeChangedAt
+  `.firstOrThrow();
+}
+
+function typedEntry() {
+  const now = localStamp(new Date());
+
+  return {
+    id: uuidv7(),
+    kind: ActivityKind.Note,
+    occurredOn: stampDay(now),
+    occurredTime: stampTime(now),
+    subject: "Typed",
+    subjects: [],
+  };
+}
+
+/* Every function a browser can reach, under the action it passes to the
+   authorize hook. */
+function guarded(made: Rows): Record<CrmActivitiesAction, Calls> {
+  const [newest, middle, oldest] = made.view.toArray();
+
+  return {
+    [CrmActivitiesAction.Read]: {
+      loadTimeline: () => loadTimeline(made.company),
+      timelineDetails: () => timelineDetails(made.company, [newest.id]),
+    },
+
+    [CrmActivitiesAction.ReadAll]: {
+      "activities load": () => activitiesLoad(request(), RESPONSE),
+    },
+
+    [CrmActivitiesAction.Log]: {
+      logActivity: () => logActivity({ kind: ActivityKind.Note, subject: "Logged", subjects: [made.company] }),
+      "a timeline's insert": () => made.view.insert(typedEntry()),
+    },
+
+    [CrmActivitiesAction.Change]: {
+      updateActivity: () => updateActivity(made.first.id, { subject: "Changed" }),
+      deleteActivity: () => deleteActivity(made.first.id),
+      "a timeline's update": () => made.view.update({ ...middle, subject: "Changed" }),
+      "a timeline's delete": () => made.view.delete(oldest),
+    },
+
+    [CrmActivitiesAction.ManageOutcomes]: {
+      "outcomes load": () => outcomesLoad(request(), RESPONSE),
+      saveOutcome: () => saveOutcome({ kind: ActivityKind.Call, name: `Added ${uuidv7()}` }),
+      moveOutcome: () => moveOutcome(made.spare.id, -1),
+      removeOutcome: () => removeOutcome(made.spare.id),
+      restoreOutcome: () => restoreOutcome(made.spare.id),
+    },
+  };
+}
+
+/* One call of each action that returns when the hook allows it. */
+function allowedCalls(made: Rows): Record<CrmActivitiesAction, () => unknown> {
+  return {
+    [CrmActivitiesAction.Read]: () => loadTimeline(made.company),
+    [CrmActivitiesAction.ReadAll]: () => activitiesLoad(request(), RESPONSE),
+    [CrmActivitiesAction.Log]: () => made.view.insert(typedEntry()),
+    [CrmActivitiesAction.Change]: () => updateActivity(made.second.id, { subject: "Allowed" }),
+    [CrmActivitiesAction.ManageOutcomes]: () => moveOutcome(made.spare.id, -1),
+  };
+}
+
+/* Checks that a hook which refuses one action refuses every function of
+   that action, and no function of another action. The calls are held as
+   values, so they are awaited here by hand. */
+async function refusesOnly(refused: CrmActivitiesAction): Promise<void> {
+  const made = rows();
+
+  allowOnly(ACTIONS.filter((action) => action !== refused));
+
+  for (const [name, call] of Object.entries(guarded(made)[refused])) {
+    const err = throws(call);
+
+    assert(err instanceof ForbiddenError, `${name} threw ${err}`);
+    equal(err.message, `refused ${CrmActivitiesAction[refused]}`);
+  }
+
+  const calls = allowedCalls(made);
+
+  for (const action of ACTIONS) {
+    if (action !== refused) {
+      await calls[action]();
+    }
+  }
+}
+
+/* Checks that every function of every action refuses, and writes nothing. */
+function allRefuse(made: Rows): void {
+  const before = counts();
+
+  for (const action of ACTIONS) {
+    for (const [name, call] of Object.entries(guarded(made)[action])) {
+      const err = throws(call);
+
+      assert(err instanceof ForbiddenError, `${name} threw ${err}`);
+    }
+  }
+
+  equal(counts(), before);
+}
+
+test("authorize", () => {
+  test("a hook that refuses Read refuses the timeline and its details and nothing else", async () => {
+    await refusesOnly(CrmActivitiesAction.Read);
+  });
+
+  test("a hook that refuses ReadAll refuses the activities page and nothing else", async () => {
+    await refusesOnly(CrmActivitiesAction.ReadAll);
+  });
+
+  test("a hook that refuses Log refuses logActivity and a timeline's insert and nothing else", async () => {
+    await refusesOnly(CrmActivitiesAction.Log);
+  });
+
+  test("a hook that refuses Change refuses every update and delete and nothing else", async () => {
+    await refusesOnly(CrmActivitiesAction.Change);
+  });
+
+  test("a hook that refuses ManageOutcomes refuses the outcomes page and its writes and nothing else", async () => {
+    await refusesOnly(CrmActivitiesAction.ManageOutcomes);
+  });
+
+  test("with no hook, every function of every action refuses, and nothing is written", () => {
+    const made = rows();
+
+    configure({ currentUserId: () => ADA.id });
+
+    allRefuse(made);
+  });
+
+  test("a hook that returns nothing is refused by every function of every action", () => {
+    const made = rows();
+
+    // An app whose hook checks and forgets to answer.
+    configure({
+      currentUserId: () => ADA.id,
+      authorize: (() => {}) as unknown as () => boolean,
+    });
+
+    allRefuse(made);
+  });
+
+  test("an async hook that returns false is refused, and one that returns true is allowed", async () => {
+    const made = rows();
+
+    configure({ currentUserId: async () => ADA.id, authorize: async () => false });
+
+    allRefuse(made);
+    equal(allowed(CrmActivitiesAction.Read), false);
+
+    configure({ currentUserId: async () => ADA.id, authorize: async () => true });
+
+    const calls = allowedCalls(made);
+
+    for (const action of ACTIONS) {
+      await calls[action]();
+    }
+
+    equal(allowed(CrmActivitiesAction.Read), true);
+  });
+
+  test("an async hook that refuses after reading the database stops the call before it reads or writes", () => {
+    const made = rows();
+
+    for (const refused of ACTIONS) {
+      configure({
+        currentUserId: async () => ADA.id,
+        authorize: async (action) => {
+          const read = db.query`select 1 from crmActivities.outcomes`.length;
+
+          if (action === refused || read === 0) {
+            throw new ForbiddenError(`refused ${CrmActivitiesAction[action]}`);
+          }
+
+          return true;
+        },
+      });
+
+      const before = counts();
+
+      for (const [name, call] of Object.entries(guarded(made)[refused])) {
+        const err = throws(call);
+
+        assert(err instanceof ForbiddenError, `${name} threw ${err}`);
+        equal(err.message, `refused ${CrmActivitiesAction[refused]}`);
+      }
+
+      equal(counts(), before);
+    }
+  });
+
+  test("the hook is given the record for Read and Log, and the people of the activity for Change", () => {
+    const made = rows();
+    const told: string[] = [];
+
+    configure({
+      currentUserId: () => ADA.id,
+      authorize: (action, about) => {
+        told.push(
+          [CrmActivitiesAction[action], about.subject?.kind, about.activity?.loggedByUserId]
+            .filter((part) => part !== undefined)
+            .join(" "),
+        );
+
+        return true;
+      },
+    });
+
+    loadTimeline(made.company);
+    logActivity({ kind: ActivityKind.Note, subject: "Logged", subjects: [made.company, record("deal")] });
+    updateActivity(made.first.id, { subject: "Changed" });
+    outcomesLoad(request(), RESPONSE);
+
+    assert(told.includes("Read company"), told.join(", "));
+    assert(told.includes("Log company"), told.join(", "));
+    assert(told.includes("Log deal"), told.join(", "));
+    assert(told.includes(`Change ${ADA.id}`), told.join(", "));
+    assert(told.includes("ManageOutcomes"), told.join(", "));
+  });
+
+  test("the functions an app calls from its own code ask no hook", () => {
+    configure();
+
+    const company = record();
+
+    const written = recordActivity({
+      kind: ActivityKind.Note,
+      loggedByUserId: ADA.id,
+      subject: "From a job",
+      subjects: [company],
+    });
+
+    equal(written.loggedByUserId, ADA.id);
+    assert(listOutcomes().length > 0, "the outcomes are read");
+  });
+});
