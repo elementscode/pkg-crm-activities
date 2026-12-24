@@ -1,0 +1,94 @@
+import "./style.css";
+import { Button } from "@elements/ui/button";
+import { Icon } from "@elements/ui/icon";
+import {
+  AboutLink,
+  ActivityFacts,
+  UserOption,
+  formatDuration,
+  formatTime,
+  isLongBody,
+  kindIcon,
+  kindName,
+  userName,
+} from "../../models";
+
+/* The quiet line under the subject: the kind, who did it, how long it took
+   and how it went. A person who logged it for someone else is named too. */
+function facts(entry: ActivityFacts, users: UserOption[]): string {
+  const parts = [kindName(entry.kind), userName(users, entry.doneByUserId)];
+
+  if (entry.durationMinutes !== null) {
+    parts.push(formatDuration(entry.durationMinutes));
+  }
+
+  if (entry.outcomeName !== null) {
+    parts.push(entry.outcomeName);
+  }
+
+  if (entry.loggedByUserId !== entry.doneByUserId) {
+    parts.push(`Logged by ${userName(users, entry.loggedByUserId)}`);
+  }
+
+  return parts.join(" · ");
+}
+
+function foldLabel(open: boolean): string {
+  return open ? "Show less" : "Show more";
+}
+
+/**
+ * One activity as a row of a list: the icon of its kind, its subject, the
+ * time, who did it, its body and the records it is about. A long body is
+ * folded to three lines with a button that opens it. about is the records
+ * to show as links. The actions slot holds the controls of the row, at the
+ * end of the subject's line.
+ */
+<ActivityEntry (
+  entry: ActivityFacts,
+  users: UserOption[],
+  about: AboutLink[] = [],
+  private open: boolean = false,
+)>
+  <div class="crm-activities-entry" data-kind={entry.kind}>
+    <span class="crm-activities-entry-icon" aria-hidden="true">
+      <Icon name={kindIcon(entry.kind)} size={16} />
+    </span>
+
+    <div class="crm-activities-entry-main">
+      <div class="crm-activities-entry-head">
+        <p class="crm-activities-entry-subject">{entry.subject}</p>
+
+        <div class="crm-activities-entry-end">
+          <span class="crm-activities-entry-time">{formatTime(entry.occurredTime)}</span>
+          <slot name="actions"/>
+        </div>
+      </div>
+
+      <p class="crm-activities-entry-meta">{facts(entry, users)}</p>
+
+      <p
+        e:if={entry.body !== null}
+        class={["crm-activities-entry-body", isLongBody(entry.body) && !open && "is-folded"]}
+      >{entry.body}</p>
+
+      <Button
+        e:if={isLongBody(entry.body)}
+        variant="link"
+        size="sm"
+        class="crm-activities-entry-fold"
+        aria-expanded={open ? "true" : "false"}
+        onclick={() => open = !open}
+      >
+        {foldLabel(open)}
+      </Button>
+
+      <ul e:if={about.length > 0} class="crm-activities-entry-about" aria-label="About">
+        <li e:for={record of about}>
+          <a e:if={record.href !== null} class="link-action" href={record.href ?? ""}>{record.name}</a>
+          <span e:else class="crm-activities-entry-about-name">{record.name}</span>
+        </li>
+      </ul>
+    </div>
+  </div>
+</ActivityEntry>

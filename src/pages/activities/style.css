@@ -1,0 +1,18 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* The days of one page of the list, inside the frame, with room between
+     the entries and the frame's edge. */
+  .crm-activities-activities-days {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+    padding: var(--surface-padding);
+  }
+
+  /* The filters stop under the app's top bar when a filter or a page
+     brings them into view. */
+  .crm-activities-activities-filters {
+    scroll-margin-top: var(--space-16);
+  }
+}

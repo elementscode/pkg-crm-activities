@@ -1,0 +1,1088 @@
+import "./style.css";
+import { LifecycleEvent, flush, uuidv7 } from "@elements/app";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogFooter,
+} from "@elements/ui/alert-dialog";
+import { untracked } from "@elements/ui/behaviors";
+import { Button } from "@elements/ui/button";
+import { Checkbox } from "@elements/ui/checkbox";
+import { Dialog, DialogFooter } from "@elements/ui/dialog";
+import { Empty } from "@elements/ui/empty";
+import { Field } from "@elements/ui/field";
+import { Icon } from "@elements/ui/icon";
+import { Input } from "@elements/ui/input";
+import { NativeSelect } from "@elements/ui/native-select";
+import { Textarea } from "@elements/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@elements/ui/toggle-group";
+import type { ChangeDetails } from "@elements/ui/toggle-group";
+import { focusQuietly, startsInView } from "../../browser";
+import {
+  ACTIVITY_KINDS,
+  AboutLink,
+  ActivityKind,
+  ActivityTimelineLinks,
+  SubjectLabel,
+  SubjectRef,
+  TimelineData,
+  TimelineEntry,
+  formatDate,
+  formatDayHeading,
+  hasOutcome,
+  isDay,
+  isKind,
+  isStamp,
+  kindIcon,
+  kindName,
+  kindWord,
+  peopleKey,
+  sameSubject,
+  stampAfter,
+  stampDay,
+  stampTime,
+  subjectKey,
+} from "../../models";
+import { timelineDetails } from "../../timeline";
+import { ActivityEntry } from "../activity-entry";
+
+/* How often the timeline reads the clock again, for the time the log form
+   shows and the day the headings call today. */
+const TICK = 20000;
+
+interface Choice {
+  value: string;
+  label: string;
+}
+
+/** One of the related records a form offers, and whether the activity is about it too. */
+interface AlsoChoice {
+  id: string;
+  subject: SubjectRef;
+  name: string;
+  checked: boolean;
+}
+
+/**
+ * An activity as a form holds it. when is a day and a time on the app
+ * server's clock, and whenAuto is true while the person has not changed
+ * it, which means now. also says, by `subjectKey`, which of the related
+ * records the activity is about too.
+ */
+interface Draft {
+  kind: string;
+  subject: string;
+  body: string;
+  when: string;
+  whenAuto: boolean;
+  doneByUserId: string;
+  minutes: string;
+  outcomeId: string;
+
+  /* The outcome an entry being changed already has, which the list a
+     person picks from may no longer offer. */
+  keptOutcome: Choice | null;
+  also: AlsoChoice[];
+  nextTitle: string;
+  nextDueOn: string;
+}
+
+/**
+ * What a timeline keeps while it is open. seen holds the ids of the rows
+ * it draws: a row another person logged while the reader was further down
+ * is not in it until the reader asks for the new activities. now is the
+ * app server's clock. said is what the last write of the log form said.
+ */
+interface TimelineState {
+  seen: Record<string, boolean>;
+  now: string;
+  startedAt: number;
+  timer: number;
+  said: string;
+  failed: boolean;
+  saving: boolean;
+  loadingMore: boolean;
+}
+
+/** The entry being changed in the dialog. */
+interface EditState {
+  open: boolean;
+  id: string;
+  draft: Draft;
+  error: string;
+  saving: boolean;
+}
+
+/**
+ * The entry a person asked to delete, while the dialog asks whether to.
+ * focus is the selector of what takes the focus when the dialog closes,
+ * and empty gives it back to the button that opened the dialog.
+ */
+interface RemovalState {
+  open: boolean;
+  entry: TimelineEntry | null;
+  removing: boolean;
+  error: string;
+  focus: string;
+}
+
+/** The entries of one day. id is the day, which keys the group. */
+interface DayGroup {
+  id: string;
+  rows: TimelineEntry[];
+}
+
+function seenAll(data: TimelineData): Record<string, boolean> {
+  const seen: Record<string, boolean> = {};
+
+  for (const row of data.entries) {
+    seen[row.id] = true;
+  }
+
+  return seen;
+}
+
+function noneChecked(related: SubjectLabel[]): AlsoChoice[] {
+  return related.map((record) => {
+    return { id: subjectKey(record), subject: { kind: record.kind, id: record.id }, name: record.name, checked: false };
+  });
+}
+
+/* An empty form: a call, now, done by the current person. */
+function blankDraft(data: TimelineData, related: SubjectLabel[], now: string): Draft {
+  return {
+    kind: ActivityKind.Call,
+    subject: "",
+    body: "",
+    when: now,
+    whenAuto: true,
+    doneByUserId: data.currentUserId ?? "",
+    minutes: "",
+    outcomeId: "",
+    keptOutcome: null,
+    also: noneChecked(related),
+    nextTitle: "",
+    nextDueOn: "",
+  };
+}
+
+/* The form of an entry being changed. */
+function draftOf(row: TimelineEntry, related: SubjectLabel[]): Draft {
+  const also = noneChecked(related);
+
+  for (const choice of also) {
+    choice.checked = row.subjects.some((subject) => sameSubject(subject, choice.subject));
+  }
+
+  return {
+    kind: row.kind,
+    subject: row.subject,
+    body: row.body ?? "",
+    when: `${row.occurredOn}T${row.occurredTime}`,
+    whenAuto: false,
+    doneByUserId: row.doneByUserId,
+    minutes: row.durationMinutes === null ? "" : String(row.durationMinutes),
+    outcomeId: row.outcomeId ?? "",
+    keptOutcome: row.outcomeId === null ? null : { value: row.outcomeId, label: row.outcomeName ?? "" },
+    also,
+    nextTitle: "",
+    nextDueOn: "",
+  };
+}
+
+/* Writes the fields of one form into another, field by field, so each
+   control of the form that is drawn follows its own field. */
+function fill(form: Draft, from: Draft): void {
+  form.kind = from.kind;
+  form.subject = from.subject;
+  form.body = from.body;
+  form.when = from.when;
+  form.whenAuto = from.whenAuto;
+  form.doneByUserId = from.doneByUserId;
+  form.minutes = from.minutes;
+  form.keptOutcome = from.keptOutcome;
+  form.outcomeId = from.outcomeId;
+  form.nextTitle = from.nextTitle;
+  form.nextDueOn = from.nextDueOn;
+
+  for (const choice of form.also) {
+    choice.checked = from.also.find((each) => each.id === choice.id)?.checked ?? false;
+  }
+}
+
+/* The app server's clock now: what it showed when the page was made, and
+   the time since. The browser's own time zone plays no part. */
+function serverNow(data: TimelineData, state: TimelineState): string {
+  if (state.startedAt === 0) {
+    return data.now;
+  }
+
+  return stampAfter(data.now, Date.now() - state.startedAt);
+}
+
+function tick(data: TimelineData, state: TimelineState, draft: Draft): void {
+  state.now = serverNow(data, state);
+
+  if (draft.whenAuto) {
+    draft.when = state.now;
+  }
+}
+
+function start(data: TimelineData, state: TimelineState, draft: Draft): void {
+  state.startedAt = Date.now();
+  state.timer = window.setInterval(() => tick(data, state, draft), TICK);
+}
+
+function stop(state: TimelineState): void {
+  window.clearInterval(state.timer);
+}
+
+/* The latest first: by the day and the time a page shows, then by the
+   instant, then by id, so two entries never trade places. */
+function byLatest(a: TimelineEntry, b: TimelineEntry): number {
+  if (a.occurredOn !== b.occurredOn) {
+    return a.occurredOn < b.occurredOn ? 1 : -1;
+  }
+
+  if (a.occurredTime !== b.occurredTime) {
+    return a.occurredTime < b.occurredTime ? 1 : -1;
+  }
+
+  const apart = new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime();
+
+  if (apart !== 0) {
+    return apart;
+  }
+
+  return a.id < b.id ? 1 : -1;
+}
+
+/* The rows the timeline draws, the latest first. */
+function shown(data: TimelineData, state: TimelineState): TimelineEntry[] {
+  return data.entries.filter((row) => state.seen[row.id] === true).sort(byLatest);
+}
+
+/* The rows the timeline holds and does not draw yet. */
+function unseen(data: TimelineData, state: TimelineState): TimelineEntry[] {
+  return data.entries.filter((row) => state.seen[row.id] !== true);
+}
+
+/* The drawn rows grouped by day, the latest day first. */
+function days(data: TimelineData, state: TimelineState): DayGroup[] {
+  const groups: DayGroup[] = [];
+
+  for (const row of shown(data, state)) {
+    const last = groups[groups.length - 1];
+
+    if (last && last.id === row.occurredOn) {
+      last.rows.push(row);
+    } else {
+      groups.push({ id: row.occurredOn, rows: [row] });
+    }
+  }
+
+  return groups;
+}
+
+function isEmpty(data: TimelineData): boolean {
+  return data.entries.length === 0;
+}
+
+/* How many activities wait to be shown. Rows that "Show earlier" is
+   loading are not new. */
+function newCount(data: TimelineData, state: TimelineState): number {
+  return state.loadingMore ? 0 : unseen(data, state).length;
+}
+
+function newLabel(count: number): string {
+  return count === 1 ? "1 new activity" : `${count} new activities`;
+}
+
+/* The name of a record: the app's, else the one the page passed with its
+   related records, else the kind as a word. */
+function recordName(subject: SubjectRef, data: TimelineData, related: SubjectLabel[]): string {
+  const named = data.details.names[subjectKey(subject)];
+
+  if (named !== undefined) {
+    return named;
+  }
+
+  return related.find((each) => sameSubject(each, subject))?.name ?? kindWord(subject.kind);
+}
+
+/* The other records an entry is about, as links. The timeline's own record
+   is left out: the page is already about it. */
+function aboutOf(
+  row: TimelineEntry,
+  data: TimelineData,
+  related: SubjectLabel[],
+  links: ActivityTimelineLinks,
+): AboutLink[] {
+  return row.subjects
+    .filter((subject) => !sameSubject(subject, data.subject))
+    .map((subject) => {
+      return {
+        id: subjectKey(subject),
+        name: recordName(subject, data, related),
+        href: links.subject(subject.kind, subject.id),
+      };
+    });
+}
+
+function canChange(row: TimelineEntry, data: TimelineData): boolean {
+  return data.details.changeable[peopleKey(row)] === true;
+}
+
+function userChoices(data: TimelineData): Choice[] {
+  return data.users.map((user) => ({ value: user.id, label: user.name }));
+}
+
+/* The outcomes of the form's kind, after the choice of none, and the
+   outcome an entry already has when the list no longer offers it. */
+function outcomeChoices(data: TimelineData, draft: Draft): Choice[] {
+  const choices: Choice[] = [{ value: "", label: "No outcome" }];
+
+  for (const outcome of data.outcomes) {
+    if (outcome.kind === draft.kind) {
+      choices.push({ value: outcome.id, label: outcome.name });
+    }
+  }
+
+  if (draft.keptOutcome !== null && !choices.some((each) => each.value === draft.keptOutcome?.value)) {
+    choices.push(draft.keptOutcome);
+  }
+
+  return choices;
+}
+
+function callOrMeeting(draft: Draft): boolean {
+  return isKind(draft.kind) && hasOutcome(draft.kind);
+}
+
+function subjectHint(kind: string): string {
+  if (kind === ActivityKind.Call) {
+    return "What the call was about";
+  }
+
+  if (kind === ActivityKind.Meeting) {
+    return "What the meeting was about";
+  }
+
+  if (kind === ActivityKind.Email) {
+    return "The subject of the email";
+  }
+
+  return "What the note is about";
+}
+
+/* A kind is always chosen: pressing the chosen kind keeps it. Another kind
+   has other outcomes, so the outcome starts again. */
+function onKind(draft: Draft, next: string, details: ChangeDetails): void {
+  if (next === "") {
+    details.cancel();
+
+    return;
+  }
+
+  draft.outcomeId = "";
+  draft.keptOutcome = null;
+}
+
+/* The minutes a person typed, null for none, or an error in words. */
+function minutesOf(draft: Draft): number | null | string {
+  const text = draft.minutes.trim();
+
+  if (!callOrMeeting(draft) || text === "") {
+    return null;
+  }
+
+  const minutes = Number(text);
+
+  if (!/^\d+$/.test(text) || minutes < 1 || minutes > 1440) {
+    return "Minutes are a whole number from 1 to 1440.";
+  }
+
+  return minutes;
+}
+
+/* What is wrong with a form before it is sent, or "" for nothing. */
+function problemOf(draft: Draft, canFollowUp: boolean): string {
+  const minutes = minutesOf(draft);
+
+  if (draft.subject.trim() === "") {
+    return "Enter a subject.";
+  }
+
+  if (!isStamp(draft.when)) {
+    return "Choose the day and the time it happened.";
+  }
+
+  if (typeof minutes === "string") {
+    return minutes;
+  }
+
+  if (!canFollowUp) {
+    return "";
+  }
+
+  if (draft.nextTitle.trim() !== "" && !isDay(draft.nextDueOn)) {
+    return "Choose the day the next step is due.";
+  }
+
+  if (draft.nextTitle.trim() === "" && draft.nextDueOn !== "") {
+    return "Enter the next step that is due that day.";
+  }
+
+  return "";
+}
+
+/* The records a form names besides the timeline's own: the related ones a
+   person checked, and for an entry being changed the ones it already had
+   that the form does not offer. */
+function subjectsOf(
+  draft: Draft,
+  data: TimelineData,
+  related: SubjectLabel[],
+  had: SubjectRef[],
+): SubjectRef[] {
+  const kept = had.filter((subject) => {
+    return !sameSubject(subject, data.subject)
+      && !draft.also.some((choice) => sameSubject(choice.subject, subject));
+  });
+
+  const checked = draft.also
+    .filter((choice) => choice.checked)
+    .map((choice) => ({ kind: choice.subject.kind, id: choice.subject.id }));
+
+  return [{ kind: data.subject.kind, id: data.subject.id }, ...kept, ...checked];
+}
+
+/* The fields of a form as the fields of a row. */
+function fieldsOf(draft: Draft, data: TimelineData, when: string): Partial<TimelineEntry> {
+  const minutes = minutesOf(draft);
+  const outcome = outcomeChoices(data, draft).find((each) => each.value === draft.outcomeId);
+  const body = draft.body.trim();
+
+  return {
+    kind: draft.kind as ActivityKind,
+    occurredOn: stampDay(when),
+    occurredTime: stampTime(when),
+    doneByUserId: draft.doneByUserId,
+    subject: draft.subject.trim(),
+    body: body === "" ? null : body,
+    durationMinutes: typeof minutes === "number" ? minutes : null,
+    outcomeId: callOrMeeting(draft) && draft.outcomeId !== "" ? draft.outcomeId : null,
+    outcomeName: callOrMeeting(draft) && draft.outcomeId !== "" ? outcome?.label ?? null : null,
+  };
+}
+
+/* Asks the app's hooks about rows the timeline received after it was made:
+   the names of their records, and whether the person may change them. */
+function readDetails(data: TimelineData, rowIds: string[]): void {
+  if (rowIds.length === 0) {
+    return;
+  }
+
+  const details = timelineDetails(data.subject, rowIds);
+
+  for (const [key, name] of Object.entries(details.names)) {
+    data.details.names[key] = name;
+  }
+
+  for (const [key, may] of Object.entries(details.changeable)) {
+    data.details.changeable[key] = may;
+  }
+}
+
+function say(state: TimelineState, text: string, failed: boolean = false): void {
+  state.said = text;
+  state.failed = failed;
+}
+
+/* What the log form says after an entry is written. */
+function saidAfter(data: TimelineData, id: string, draft: Draft, canFollowUp: boolean): string {
+  const parts: string[] = [];
+
+  if (data.entries.get(id) === undefined) {
+    parts.push("Logged. It is earlier than the activities shown here.");
+  }
+
+  if (canFollowUp && draft.nextTitle.trim() !== "") {
+    parts.push(`Next step added, due ${formatDate(draft.nextDueOn)}.`);
+  }
+
+  return parts.join(" ");
+}
+
+/* Logs the form's activity. The entry is on the timeline before the server
+   answers, and leaves it again if the server refuses. The form is emptied
+   once the entry is saved, so a refused entry is still there to correct. */
+function onLog(
+  event: Event,
+  data: TimelineData,
+  state: TimelineState,
+  draft: Draft,
+  related: SubjectLabel[],
+): void {
+  const problem = problemOf(draft, data.canFollowUp);
+  const root = (event.target as HTMLElement).closest(".crm-activities-timeline") ?? document;
+
+  if (state.saving) {
+    return;
+  }
+
+  if (problem !== "") {
+    say(state, problem, true);
+
+    return;
+  }
+
+  const when = draft.whenAuto ? serverNow(data, state) : draft.when;
+  const id = uuidv7();
+  const followUp = data.canFollowUp && draft.nextTitle.trim() !== ""
+    ? { title: draft.nextTitle.trim(), dueOn: draft.nextDueOn }
+    : null;
+
+  state.saving = true;
+  state.seen[id] = true;
+  say(state, "");
+
+  try {
+    data.entries.insert({
+      ...fieldsOf(draft, data, when),
+      id,
+      activityId: "",
+      occurredAt: new Date(),
+      loggedByUserId: data.currentUserId ?? "",
+      subjects: subjectsOf(draft, data, related, []),
+      followUp,
+    });
+
+    say(state, saidAfter(data, id, draft, data.canFollowUp));
+
+    // The kind, the person and the checked records stay for the next entry.
+    const blank = blankDraft(data, related, serverNow(data, state));
+
+    blank.kind = draft.kind;
+    blank.doneByUserId = draft.doneByUserId;
+    blank.also = draft.also.map((choice) => ({ ...choice }));
+    fill(draft, blank);
+
+    flush();
+    focusQuietly(root, ".crm-activities-timeline-log input[name='subject']");
+    readDetails(data, [id]);
+  } catch (err) {
+    delete state.seen[id];
+    say(state, (err as Error).message, true);
+  }
+
+  state.saving = false;
+}
+
+/* A row arrived that the timeline does not draw: another person logged it.
+   With the start of the list in view it is drawn at once. Further down, it
+   waits behind the control at the top, so nothing the reader is looking at
+   moves. */
+function onArrive(event: LifecycleEvent, row: TimelineEntry, data: TimelineData, state: TimelineState): void {
+  const root = (event.target as HTMLElement).closest(".crm-activities-timeline");
+
+  if (state.loadingMore) {
+    return;
+  }
+
+  if (startsInView(root?.querySelector(".crm-activities-timeline-list") ?? null)) {
+    state.seen[row.id] = true;
+  }
+
+  readDetails(data, [row.id]);
+}
+
+/* Draws the activities that waited, and brings the start of the list into
+   view. The control goes, so the focus goes to the list. */
+function onShowNew(event: Event, data: TimelineData, state: TimelineState): void {
+  const list = (event.target as HTMLElement).closest<HTMLElement>(".crm-activities-timeline-list");
+
+  for (const row of unseen(data, state)) {
+    state.seen[row.id] = true;
+  }
+
+  flush();
+  list?.focus({ preventScroll: true });
+  list?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/* Loads the page of entries before the ones shown and puts the focus on
+   the first of them. */
+function onMore(event: Event, data: TimelineData, state: TimelineState): void {
+  const root = (event.target as HTMLElement).closest(".crm-activities-timeline") ?? document;
+
+  if (state.loadingMore) {
+    return;
+  }
+
+  state.loadingMore = true;
+
+  try {
+    const rows = data.entries.more();
+
+    for (const row of rows) {
+      state.seen[row.id] = true;
+    }
+
+    flush();
+
+    if (rows.length > 0) {
+      focusQuietly(root, `[data-crm-entry="${rows.slice().sort(byLatest)[0].id}"]`);
+    }
+
+    readDetails(data, rows.map((row) => row.id));
+  } catch (err) {
+    say(state, (err as Error).message, true);
+  }
+
+  state.loadingMore = false;
+}
+
+function onEdit(edit: EditState, row: TimelineEntry, related: SubjectLabel[]): void {
+  edit.id = row.id;
+  fill(edit.draft, draftOf(row, related));
+  edit.error = "";
+  edit.open = true;
+}
+
+/* Saves the dialog's changes. The entry changes on the timeline before the
+   server answers, and goes back if the server refuses. */
+function onSaveEdit(data: TimelineData, edit: EditState, related: SubjectLabel[]): void {
+  const row = data.entries.get(edit.id);
+  const problem = problemOf(edit.draft, false);
+
+  if (edit.saving) {
+    return;
+  }
+
+  if (row === undefined) {
+    edit.error = "This activity was deleted while the form was open.";
+
+    return;
+  }
+
+  if (problem !== "") {
+    edit.error = problem;
+
+    return;
+  }
+
+  edit.saving = true;
+  edit.error = "";
+
+  try {
+    data.entries.update({
+      ...row,
+      ...fieldsOf(edit.draft, data, edit.draft.when),
+      subjects: subjectsOf(edit.draft, data, related, row.subjects),
+      followUp: null,
+    });
+
+    edit.open = false;
+    readDetails(data, [row.id]);
+  } catch (err) {
+    edit.error = (err as Error).message;
+  }
+
+  edit.saving = false;
+}
+
+function onAskRemove(removal: RemovalState, row: TimelineEntry): void {
+  removal.entry = row;
+  removal.error = "";
+  removal.focus = "";
+  removal.open = true;
+}
+
+function removalTitle(removal: RemovalState): string {
+  if (removal.entry === null) {
+    return "";
+  }
+
+  return `Delete the ${kindName(removal.entry.kind).toLowerCase()} "${removal.entry.subject}"?`;
+}
+
+function removalText(removal: RemovalState): string {
+  if (removal.entry === null) {
+    return "";
+  }
+
+  if (removal.entry.subjects.length > 1) {
+    return "It is deleted from every record it is about. A deleted activity cannot be restored.";
+  }
+
+  return "A deleted activity cannot be restored.";
+}
+
+/* What takes the focus once an entry is gone: the entry after it, else the
+   one before it, else the list. */
+function focusAfterRemove(id: string): string {
+  const entries = Array.from(document.querySelectorAll<HTMLElement>("[data-crm-entry]"));
+  const at = entries.findIndex((entry) => entry.dataset.crmEntry === id);
+  const next = at === -1 ? undefined : entries[at + 1] ?? entries[at - 1];
+
+  if (next) {
+    return `[data-crm-entry="${next.dataset.crmEntry}"]`;
+  }
+
+  return ".crm-activities-timeline-list";
+}
+
+/* Deletes the entry the person confirmed. The dialog stays open, its button
+   showing the work, until the server answers, and shows a refusal. */
+function onRemove(event: MouseEvent, data: TimelineData, removal: RemovalState): void {
+  const entry = removal.entry;
+
+  event.preventDefault();
+
+  if (entry === null || removal.removing) {
+    return;
+  }
+
+  removal.removing = true;
+  removal.error = "";
+
+  try {
+    removal.focus = focusAfterRemove(entry.id);
+    data.entries.delete(entry);
+    removal.open = false;
+  } catch (err) {
+    removal.focus = "";
+    removal.error = (err as Error).message;
+  }
+
+  removal.removing = false;
+}
+
+function editLabel(row: TimelineEntry): string {
+  return `Edit ${row.subject}`;
+}
+
+function removeLabel(row: TimelineEntry): string {
+  return `Delete ${row.subject}`;
+}
+
+function today(state: TimelineState): string {
+  return stampDay(state.now);
+}
+
+/**
+ * The fields of an activity, for the log form and for the dialog that
+ * changes an entry: the kind, the subject, the notes, when it happened,
+ * who did it, and for a call or a meeting how long it took and how it
+ * went. The duration and the outcome stay in place for a note and an
+ * email, where they cannot be filled. related is the other records the
+ * activity can be about. nextStep adds the fields of a next step.
+ */
+<ActivityFields (
+  draft: Draft,
+  data: TimelineData,
+  related: SubjectLabel[],
+  nextStep: boolean = false,
+)>
+  <div class="crm-activities-timeline-fields">
+    <ToggleGroup
+      type="single"
+      value={draft.kind}
+      variant="outline"
+      spacing={0}
+      label="Kind of activity"
+      class="crm-activities-timeline-kinds"
+      onValueChange={(next: string, details: ChangeDetails) => onKind(draft, next, details)}
+    >
+      <ToggleGroupItem e:for={kind of ACTIVITY_KINDS} value={kind} class="crm-activities-timeline-kind">
+        <Icon name={kindIcon(kind)} size={14} class="crm-activities-timeline-kind-icon" />
+        {kindName(kind)}
+      </ToggleGroupItem>
+    </ToggleGroup>
+
+    <Field label="Subject" reserveError={false}>
+      <Input
+        name="subject"
+        value={draft.subject}
+        placeholder={subjectHint(draft.kind)}
+        maxlength={200}
+        autocomplete="off"
+      />
+    </Field>
+
+    <Field label="Notes" reserveError={false}>
+      <Textarea
+        name="body"
+        value={draft.body}
+        rows={2}
+        maxRows={12}
+        placeholder="What was said, decided or promised"
+      />
+    </Field>
+
+    <div class="crm-activities-timeline-row">
+      <Field label="When" class="crm-activities-timeline-when" reserveError={false}>
+        <Input
+          type="datetime-local"
+          name="when"
+          value={draft.when}
+          oninput={() => draft.whenAuto = false}
+        />
+      </Field>
+
+      <Field
+        e:if={data.users.length > 1}
+        label="Done by"
+        class="crm-activities-timeline-field"
+        reserveError={false}
+      >
+        <NativeSelect
+          name="doneByUserId"
+          value={draft.doneByUserId}
+          options={userChoices(data)}
+          block
+        />
+      </Field>
+
+      <Field label="Minutes" class="crm-activities-timeline-field" reserveError={false}>
+        <Input
+          name="minutes"
+          value={draft.minutes}
+          placeholder="30"
+          inputmode="numeric"
+          autocomplete="off"
+          disabled={!callOrMeeting(draft)}
+        />
+      </Field>
+
+      <Field label="Outcome" class="crm-activities-timeline-field" reserveError={false}>
+        <NativeSelect
+          name="outcomeId"
+          value={draft.outcomeId}
+          options={outcomeChoices(data, draft)}
+          disabled={!callOrMeeting(draft)}
+          block
+        />
+      </Field>
+    </div>
+
+    <div e:if={nextStep} class="crm-activities-timeline-next">
+      <Field label="Next step" reserveError={false}>
+        <Input
+          name="nextTitle"
+          value={draft.nextTitle}
+          placeholder="Call back on Friday"
+          maxlength={200}
+          autocomplete="off"
+        />
+      </Field>
+
+      <Field label="Due" reserveError={false}>
+        <Input type="date" name="nextDueOn" value={draft.nextDueOn} />
+      </Field>
+    </div>
+
+    <div e:if={draft.also.length > 0} class="crm-activities-timeline-also" role="group" aria-label="Also about">
+      <span class="crm-activities-timeline-also-label">Also about</span>
+
+      <label e:for={choice of draft.also} class="crm-activities-timeline-also-choice">
+        <Checkbox name="also" value={choice.id} checked={choice.checked} />
+        {choice.name}
+      </label>
+    </div>
+  </div>
+</ActivityFields>
+
+/**
+ * The live timeline of one record: a form that logs an activity, then the
+ * record's activities, the latest first and grouped by day. An entry
+ * another person logs, changes or deletes appears, changes or goes at
+ * once. A person who has scrolled down is shown a control that draws the
+ * new entries, in place of entries that push the page. "Show earlier"
+ * loads the page of entries before the ones shown.
+ *
+ * data is what `loadTimeline(subject)` returns. links is where the app
+ * routes the page of a record. related is the other records an activity
+ * logged here can also be about, such as the company of a person, which
+ * the form offers as checkboxes. title is the heading, and an empty title
+ * draws none.
+ */
+<ActivityTimeline (
+  data: TimelineData,
+  links: ActivityTimelineLinks,
+  related: SubjectLabel[] = [],
+  title: string = "Activity",
+  // seen is read once. A default that read the live rows the tracked way
+  // would be made again each time a row arrived, and the state with it.
+  private state: TimelineState = {
+    seen: untracked(() => seenAll(data)),
+    now: data.now,
+    startedAt: 0,
+    timer: 0,
+    said: "",
+    failed: false,
+    saving: false,
+    loadingMore: false,
+  },
+  private draft: Draft = blankDraft(data, related, data.now),
+  private edit: EditState = {
+    open: false,
+    id: "",
+    draft: blankDraft(data, related, data.now),
+    error: "",
+    saving: false,
+  },
+  private removal: RemovalState = {
+    open: false,
+    entry: null,
+    removing: false,
+    error: "",
+    focus: "",
+  },
+)>
+  <section
+    class="crm-activities-timeline"
+    aria-label={title || "Activity"}
+    oninsert={() => start(data, state, draft)}
+    onremove={() => stop(state)}
+  >
+    <h2 e:if={title !== ""} class="crm-activities-timeline-title">{title}</h2>
+
+    <form
+      e:if={data.canLog}
+      class="crm-activities-timeline-log"
+      novalidate
+      onsubmit={(event: Event) => onLog(event, data, state, draft, related)}
+    >
+      <ActivityFields {draft} {data} {related} nextStep={data.canFollowUp} />
+
+      <div class="crm-activities-timeline-foot">
+        <p
+          class={["crm-activities-timeline-said", state.failed && "is-error"]}
+          role={state.failed ? "alert" : "status"}
+        >{state.said}</p>
+
+        <Button type="submit" variant="primary" loading={state.saving}>Log activity</Button>
+      </div>
+    </form>
+
+    <div class="crm-activities-timeline-list" tabindex="-1">
+      <div class="crm-activities-timeline-new">
+        <Button
+          e:if={newCount(data, state) > 0}
+          size="sm"
+          class="crm-activities-timeline-new-button"
+          onclick={(event: Event) => onShowNew(event, data, state)}
+        >
+          <Icon name="arrow-up" size={14} />
+          {newLabel(newCount(data, state))}
+        </Button>
+      </div>
+
+      <span
+        e:for={row of unseen(data, state)}
+        hidden
+        oninsert={(event: LifecycleEvent) => onArrive(event, row, data, state)}
+      ></span>
+
+      <Empty
+        e:if={isEmpty(data)}
+        variant="outline"
+        title="No activity yet"
+        description="Calls, meetings, notes and emails logged here are listed by day, the latest first."
+      >
+        <Icon slot="icon" name="clock" />
+      </Empty>
+
+      <section e:for={group of days(data, state)} class="crm-activities-entry-day">
+        <h3 class="crm-activities-entry-day-name">{formatDayHeading(group.id, today(state))}</h3>
+
+        <ol class="crm-activities-entry-list">
+          <li
+            e:for={row of group.rows}
+            class="crm-activities-entry-item"
+            data-crm-entry={row.id}
+            tabindex="-1"
+          >
+            <ActivityEntry entry={row} users={data.users} about={aboutOf(row, data, related, links)}>
+              <div slot="actions" class="crm-activities-timeline-actions">
+                <Button
+                  e:if={canChange(row, data)}
+                  variant="ghost"
+                  size="xs"
+                  icon
+                  label={editLabel(row)}
+                  onclick={() => onEdit(edit, row, related)}
+                >
+                  <Icon name="pencil" />
+                </Button>
+
+                <Button
+                  e:if={canChange(row, data)}
+                  variant="ghost"
+                  size="xs"
+                  icon
+                  label={removeLabel(row)}
+                  onclick={() => onAskRemove(removal, row)}
+                >
+                  <Icon name="trash" />
+                </Button>
+              </div>
+            </ActivityEntry>
+          </li>
+        </ol>
+      </section>
+
+      <div e:if={!isEmpty(data)} class="crm-activities-timeline-end">
+        <Button
+          e:if={data.entries.hasMore}
+          loading={state.loadingMore}
+          onclick={(event: Event) => onMore(event, data, state)}
+        >
+          Show earlier
+        </Button>
+
+        <p e:else class="crm-activities-timeline-end-text">No earlier activity.</p>
+      </div>
+    </div>
+
+    <Dialog open={edit.open} title="Edit activity" size="lg">
+      <form
+        class="crm-activities-timeline-fields"
+        novalidate
+        onsubmit={() => onSaveEdit(data, edit, related)}
+      >
+        <ActivityFields draft={edit.draft} {data} {related} />
+
+        <p class="crm-activities-timeline-error" role="alert">{edit.error}</p>
+
+        <DialogFooter>
+          <Button onclick={() => edit.open = false}>Cancel</Button>
+          <Button type="submit" variant="primary" loading={edit.saving}>Save</Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+
+    <AlertDialog
+      open={removal.open}
+      title={removalTitle(removal)}
+      description={removalText(removal)}
+      finalFocus={removal.focus}
+    >
+      <p class="crm-activities-timeline-error" role="alert">{removal.error}</p>
+
+      <AlertDialogFooter>
+        <AlertDialogCancel disabled={removal.removing}>Cancel</AlertDialogCancel>
+        <AlertDialogAction
+          variant="danger"
+          loading={removal.removing}
+          onclick={(event: MouseEvent) => onRemove(event, data, removal)}
+        >
+          Delete
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialog>
+  </section>
+</ActivityTimeline>

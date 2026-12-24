@@ -1,0 +1,202 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* The timeline is sized by the space it is given, not by the window, so
+     it also fits a column beside a record's details. */
+  .crm-activities-timeline {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    min-width: 0;
+    container-type: inline-size;
+  }
+
+  .crm-activities-timeline-title {
+    margin: 0;
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* The log form, in a hairline box. */
+  .crm-activities-timeline-log {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: var(--surface-padding);
+    border: var(--surface-border-width) solid var(--surface-border);
+    border-radius: var(--radius-surface);
+    background: var(--surface-bg);
+  }
+
+  .crm-activities-timeline-fields {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  /* The four kinds as one control. On a narrow timeline they share its
+     width, so none is cut. */
+  .crm-activities-timeline-kinds {
+    align-self: flex-start;
+    max-width: 100%;
+  }
+
+  /* When, who, how long and how it went, side by side. Each keeps a width
+     its content reads at, and they wrap two and then one to a line. */
+  .crm-activities-timeline-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-3);
+  }
+
+  .crm-activities-timeline-field {
+    flex: 1 1 9rem;
+    min-width: 0;
+  }
+
+  /* A day and a time need more room than a name or a number. */
+  .crm-activities-timeline-when {
+    flex: 1.5 1 15rem;
+    min-width: 0;
+  }
+
+  /* The next step takes what the due day leaves. */
+  .crm-activities-timeline-next {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(10rem, 12rem);
+    gap: var(--space-3);
+    align-items: start;
+  }
+
+  /* The other records the activity can be about, as a line of checkboxes
+     that wraps. */
+  .crm-activities-timeline-also {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    min-height: var(--control-height-sm);
+    font-size: var(--text-sm);
+  }
+
+  .crm-activities-timeline-also-label {
+    color: var(--ink-soft);
+  }
+
+  .crm-activities-timeline-also-choice {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  /* What the last write said, at the start of the line, and the button at
+     its end. The message's place is held while it is empty, and a long
+     message wraps under the button's line without moving the button. */
+  .crm-activities-timeline-foot {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  .crm-activities-timeline-said {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: var(--control-height);
+    margin: 0;
+    padding-block-start: var(--space-2);
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
+  .crm-activities-timeline-said.is-error {
+    color: var(--danger-ink);
+  }
+
+  /* The entries. The focus goes here when the new activities are shown, so
+     it has no ring of its own. */
+  .crm-activities-timeline-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+    position: relative;
+    min-width: 0;
+    scroll-margin-top: var(--space-16);
+    outline: none;
+  }
+
+  /* The control that shows activities other people logged while the reader
+     was further down. It takes no room in the list, so it comes and goes
+     without moving an entry, and it stays at the top of the window while
+     the list is scrolled. */
+  .crm-activities-timeline-new {
+    display: flex;
+    justify-content: center;
+    position: sticky;
+    top: var(--space-4);
+    z-index: var(--z-raised);
+    height: 0;
+    margin-block-end: calc(-1 * var(--space-6));
+  }
+
+  .crm-activities-timeline-new-button {
+    border-radius: var(--radius-pill);
+    background: var(--bg);
+  }
+
+  /* The two buttons of an entry. Their room is held for every entry, so an
+     entry whose buttons arrive a moment after it does not change. */
+  .crm-activities-timeline-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-1);
+    min-width: calc(2 * var(--control-height-sm) + var(--space-1));
+  }
+
+  .crm-activities-timeline-end {
+    display: flex;
+    justify-content: center;
+    min-height: var(--control-height);
+  }
+
+  .crm-activities-timeline-end-text {
+    align-self: center;
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
+  /* The message of the edit dialog and of the delete dialog keeps its line
+     while it is empty. */
+  .crm-activities-timeline-error {
+    min-height: calc(var(--text-sm) * var(--leading-body));
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+  }
+
+  /* In a narrow space, such as a phone, the next step and its day are one
+     under the other. */
+  @container (max-width: 30rem) {
+    .crm-activities-timeline-next {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .crm-activities-timeline-kinds {
+      align-self: stretch;
+    }
+
+    /* The four kinds share the width, each with its name and no icon. */
+    .crm-activities-timeline-kind {
+      flex: 1 1 0;
+      min-width: 0;
+      padding-inline: var(--space-1);
+    }
+
+    .crm-activities-timeline-kind-icon {
+      display: none;
+    }
+  }
+}

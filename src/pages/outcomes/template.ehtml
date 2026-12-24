@@ -1,0 +1,404 @@
+import "./style.css";
+import type { OutcomesData } from "./index";
+import { flush } from "@elements/app";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogFooter,
+} from "@elements/ui/alert-dialog";
+import { Button } from "@elements/ui/button";
+import { Empty } from "@elements/ui/empty";
+import { Field } from "@elements/ui/field";
+import { FormFooter, FormRow, FormSection } from "@elements/ui/form-section";
+import { Icon } from "@elements/ui/icon";
+import { Input } from "@elements/ui/input";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@elements/ui/item";
+import { NativeSelect } from "@elements/ui/native-select";
+import { PageHeader } from "@elements/ui/page-header";
+import { ActivityKind, OUTCOME_KINDS, OutcomeWithUse, kindName } from "../../models";
+import { moveOutcome, removeOutcome, restoreOutcome, saveOutcome } from "../../outcomes";
+
+const FORM_ID = "crm-activities-outcomes-form";
+
+interface Choice {
+  value: string;
+  label: string;
+}
+
+const KIND_CHOICES: Choice[] = OUTCOME_KINDS.map((kind) => ({ value: kind, label: kindName(kind) }));
+
+/* An outcome as the form edits it. An empty id is an outcome being added. */
+interface OutcomeForm {
+  id: string;
+  kind: string;
+  name: string;
+}
+
+/* What the page keeps while it is open: the outcomes, the form, and the
+   outcome the Remove dialog asks about. */
+interface OutcomesState {
+  outcomes: OutcomeWithUse[];
+  form: OutcomeForm;
+  saving: boolean;
+  error: string;
+
+  /* What a refused move or restore said, over the lists. */
+  listError: string;
+  removeOpen: boolean;
+  removed: OutcomeWithUse | null;
+  removing: boolean;
+  removeError: string;
+}
+
+function blankForm(kind: string = ActivityKind.Call): OutcomeForm {
+  return { id: "", kind, name: "" };
+}
+
+function blankState(data: OutcomesData): OutcomesState {
+  return {
+    outcomes: data.outcomes,
+    form: blankForm(),
+    saving: false,
+    error: "",
+    listError: "",
+    removeOpen: false,
+    removed: null,
+    removing: false,
+    removeError: "",
+  };
+}
+
+/* The outcomes of a kind a person picks from, in the list's order. */
+function offered(state: OutcomesState, kind: ActivityKind): OutcomeWithUse[] {
+  return state.outcomes.filter((outcome) => outcome.kind === kind && outcome.archivedAt === null);
+}
+
+/* The outcomes that were taken off the lists and that activities still have. */
+function retired(state: OutcomesState): OutcomeWithUse[] {
+  return state.outcomes.filter((outcome) => outcome.archivedAt !== null);
+}
+
+function isFirst(state: OutcomesState, outcome: OutcomeWithUse): boolean {
+  return offered(state, outcome.kind)[0]?.id === outcome.id;
+}
+
+function isLast(state: OutcomesState, outcome: OutcomeWithUse): boolean {
+  const list = offered(state, outcome.kind);
+
+  return list[list.length - 1]?.id === outcome.id;
+}
+
+/* "12 calls", "1 meeting". */
+function counted(outcome: OutcomeWithUse): string {
+  const word = kindName(outcome.kind).toLowerCase();
+
+  return outcome.activityCount === 1 ? `1 ${word}` : `${outcome.activityCount} ${word}s`;
+}
+
+function useOf(outcome: OutcomeWithUse): string {
+  return outcome.activityCount === 0 ? "Not used yet" : `Logged on ${counted(outcome)}`;
+}
+
+function retiredUse(outcome: OutcomeWithUse): string {
+  return `${kindName(outcome.kind)} outcome · Kept on ${counted(outcome)}`;
+}
+
+function groupTitle(kind: ActivityKind): string {
+  return `${kindName(kind)} outcomes`;
+}
+
+function formTitle(form: OutcomeForm): string {
+  return form.id === "" ? "Add an outcome" : "Rename an outcome";
+}
+
+function saveLabel(form: OutcomeForm): string {
+  return form.id === "" ? "Add outcome" : "Save outcome";
+}
+
+/* Puts an outcome in the form and brings the form into view. */
+function edit(state: OutcomesState, outcome: OutcomeWithUse): void {
+  state.form = { id: outcome.id, kind: outcome.kind, name: outcome.name };
+  state.error = "";
+
+  document.getElementById(FORM_ID)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  document.querySelector<HTMLElement>(`#${FORM_ID} input[name="name"]`)?.focus({ preventScroll: true });
+}
+
+function cancelEdit(state: OutcomesState): void {
+  state.form = blankForm(state.form.kind);
+  state.error = "";
+}
+
+function save(state: OutcomesState): void {
+  const form = state.form;
+
+  state.error = "";
+
+  if (form.name.trim() === "") {
+    state.error = "Enter the name of the outcome.";
+
+    return;
+  }
+
+  state.saving = true;
+
+  try {
+    state.outcomes = saveOutcome({
+      id: form.id === "" ? undefined : form.id,
+      kind: form.kind as ActivityKind,
+      name: form.name,
+    });
+
+    state.form = blankForm(form.kind);
+  } catch (err) {
+    state.error = (err as Error).message;
+  }
+
+  state.saving = false;
+}
+
+/* Moves an outcome one place. The button that was pressed keeps the focus
+   while it can still be pressed, and gives it to the other one at the end
+   of the list. */
+function move(event: Event, state: OutcomesState, outcome: OutcomeWithUse, by: -1 | 1): void {
+  const row = (event.target as HTMLElement).closest("[data-crm-outcome]");
+
+  state.listError = "";
+
+  try {
+    state.outcomes = moveOutcome(outcome.id, by);
+  } catch (err) {
+    state.listError = (err as Error).message;
+  }
+
+  flush();
+  row?.querySelector<HTMLElement>("button[data-crm-move]:not(:disabled)")?.focus({ preventScroll: true });
+}
+
+function restore(state: OutcomesState, outcome: OutcomeWithUse): void {
+  state.listError = "";
+
+  try {
+    state.outcomes = restoreOutcome(outcome.id);
+  } catch (err) {
+    state.listError = (err as Error).message;
+  }
+}
+
+function askRemove(state: OutcomesState, outcome: OutcomeWithUse): void {
+  state.removed = outcome;
+  state.removeError = "";
+  state.removeOpen = true;
+}
+
+function removeTitle(state: OutcomesState): string {
+  return state.removed === null ? "" : `Remove the outcome "${state.removed.name}"?`;
+}
+
+/* What removing does: an outcome nothing has is deleted, and one that
+   activities have is kept for them. */
+function removeText(state: OutcomesState): string {
+  const outcome = state.removed;
+
+  if (outcome === null) {
+    return "";
+  }
+
+  if (outcome.activityCount === 0) {
+    return "No activity has this outcome, so it is deleted.";
+  }
+
+  return `${counted(outcome)} with this outcome keep it. It is no longer offered when someone logs a ${kindName(outcome.kind).toLowerCase()}, and it can be restored.`;
+}
+
+/* Removes the outcome the dialog asks about. The dialog stays open until
+   the server answers, and shows a refusal. */
+function removeNow(event: MouseEvent, state: OutcomesState): void {
+  const outcome = state.removed;
+
+  event.preventDefault();
+
+  if (outcome === null || state.removing) {
+    return;
+  }
+
+  state.removing = true;
+  state.removeError = "";
+
+  try {
+    state.outcomes = removeOutcome(outcome.id);
+
+    if (state.form.id === outcome.id) {
+      state.form = blankForm(outcome.kind);
+    }
+
+    state.removeOpen = false;
+  } catch (err) {
+    state.removeError = (err as Error).message;
+  }
+
+  state.removing = false;
+}
+
+/**
+ * The outcomes of the team: how a call can go and how a meeting can go, as
+ * two lists in the order a person picks from, and a form that adds an
+ * outcome or renames the one whose Edit button was pressed. Removing asks
+ * first. An outcome that activities have is kept for them and listed under
+ * "No longer offered", where it can be restored. data is what load()
+ * returns.
+ */
+<Outcomes (
+  data: OutcomesData,
+  private state: OutcomesState = blankState(data),
+)>
+  <div class="crm-activities-outcomes stack is-lg">
+    <PageHeader
+      label="Settings"
+      title={data.title}
+      description="How a call or a meeting went. A person picks one when logging, in the order listed here."
+    />
+
+    <section e:for={kind of OUTCOME_KINDS} class="stack is-sm">
+      <h2 class="crm-activities-outcomes-kind">{groupTitle(kind)}</h2>
+
+      <Empty
+        e:if={offered(state, kind).length === 0}
+        variant="outline"
+        title={`No ${kindName(kind).toLowerCase()} outcomes`}
+        description="Add one with the form below."
+      />
+
+      <ItemGroup e:else gap label={groupTitle(kind)}>
+        <Item
+          e:for={outcome of offered(state, kind)}
+          variant="outline"
+          size="sm"
+          data-crm-outcome={outcome.id}
+        >
+          <ItemContent>
+            <ItemTitle>{outcome.name}</ItemTitle>
+            <ItemDescription>{useOf(outcome)}</ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon
+              label={`Move ${outcome.name} up`}
+              data-crm-move="up"
+              disabled={isFirst(state, outcome)}
+              onclick={(event: Event) => move(event, state, outcome, -1)}
+            >
+              <Icon name="arrow-up" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon
+              label={`Move ${outcome.name} down`}
+              data-crm-move="down"
+              disabled={isLast(state, outcome)}
+              onclick={(event: Event) => move(event, state, outcome, 1)}
+            >
+              <Icon name="arrow-down" />
+            </Button>
+            <Button size="sm" aria-label={`Edit ${outcome.name}`} onclick={() => edit(state, outcome)}>
+              Edit
+            </Button>
+            <Button size="sm" aria-label={`Remove ${outcome.name}`} onclick={() => askRemove(state, outcome)}>
+              Remove
+            </Button>
+          </ItemActions>
+        </Item>
+      </ItemGroup>
+    </section>
+
+    <section e:if={retired(state).length > 0} class="stack is-sm">
+      <h2 class="crm-activities-outcomes-kind">No longer offered</h2>
+
+      <ItemGroup gap label="No longer offered">
+        <Item e:for={outcome of retired(state)} variant="outline" size="sm">
+          <ItemContent>
+            <ItemTitle>{outcome.name}</ItemTitle>
+            <ItemDescription>{retiredUse(outcome)}</ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Button size="sm" aria-label={`Restore ${outcome.name}`} onclick={() => restore(state, outcome)}>
+              Restore
+            </Button>
+          </ItemActions>
+        </Item>
+      </ItemGroup>
+    </section>
+
+    <p class="crm-activities-outcomes-error" role="alert">{state.listError}</p>
+
+    <form
+      id={FORM_ID}
+      class="crm-activities-outcomes-form"
+      novalidate
+      onsubmit={() => save(state)}
+    >
+      <FormSection
+        layout="split"
+        title={formTitle(state.form)}
+        description="A new outcome goes to the end of its list. Activities that have an outcome show its new name."
+      >
+        <FormRow>
+          <Field label="For" reserveError={false}>
+            <NativeSelect
+              name="kind"
+              value={state.form.kind}
+              options={KIND_CHOICES}
+              disabled={state.form.id !== ""}
+              block
+            />
+          </Field>
+
+          <Field label="Name" required reserveError={false}>
+            <Input
+              name="name"
+              value={state.form.name}
+              placeholder="Asked to call back"
+              maxlength={80}
+              autocomplete="off"
+            />
+          </Field>
+        </FormRow>
+
+        <p class="crm-activities-outcomes-error" role="alert">{state.error}</p>
+      </FormSection>
+
+      <FormFooter layout="split">
+        <Button
+          type="submit"
+          variant="primary"
+          class="crm-activities-outcomes-save"
+          loading={state.saving}
+        >
+          {saveLabel(state.form)}
+        </Button>
+        <Button disabled={state.form.id === ""} onclick={() => cancelEdit(state)}>
+          Cancel
+        </Button>
+      </FormFooter>
+    </form>
+
+    <AlertDialog open={state.removeOpen} title={removeTitle(state)} description={removeText(state)}>
+      <p class="crm-activities-outcomes-error" role="alert">{state.removeError}</p>
+
+      <AlertDialogFooter>
+        <AlertDialogCancel disabled={state.removing}>Cancel</AlertDialogCancel>
+        <AlertDialogAction
+          variant="danger"
+          loading={state.removing}
+          onclick={(event: MouseEvent) => removeNow(event, state)}
+        >
+          Remove
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialog>
+  </div>
+</Outcomes>

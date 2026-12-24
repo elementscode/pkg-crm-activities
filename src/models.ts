@@ -206,6 +206,25 @@ export interface TimelineEntry {
   followUp?: FollowUp | null;
 }
 
+/** What `<ActivityEntry>` draws of an activity. A TimelineEntry and an ActivityRow each have it. */
+export interface ActivityFacts {
+  kind: ActivityKind;
+  occurredTime: string;
+  loggedByUserId: string;
+  doneByUserId: string;
+  subject: string;
+  body: string | null;
+  durationMinutes: number | null;
+  outcomeName: string | null;
+}
+
+/** A record an entry is about, as `<ActivityEntry>` draws it: a link, or text when href is null. */
+export interface AboutLink {
+  id: string;
+  name: string;
+  href: string | null;
+}
+
 /**
  * What a timeline knows beyond its rows, which come from the app's hooks:
  * names by `subjectKey`, and whether the current person may change an

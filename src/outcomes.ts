@@ -55,8 +55,10 @@ function readOutcome(id: string): Outcome {
 
 /* Refuses a name another outcome of the kind has, whatever its capitals. */
 function refuseTakenName(kind: ActivityKind, name: string, exceptId: string | null): void {
-  const taken = db.query<{ id: string }>`
-    select o.id
+  const taken = db.query<{ id: string; name: string }>`
+    select
+      o.id,
+      o.name
     from crmActivities.outcomes o
     where
       o.kind = ${kind}::crmActivities.activityKind
@@ -64,7 +66,9 @@ function refuseTakenName(kind: ActivityKind, name: string, exceptId: string | nu
   `.first();
 
   if (taken && taken.id !== exceptId) {
-    throw new ValidationError(`${kindName(kind)} already has an outcome named ${name}.`);
+    throw new ValidationError(
+      `There is already a ${kindName(kind).toLowerCase()} outcome named ${taken.name}.`,
+    );
   }
 }
 

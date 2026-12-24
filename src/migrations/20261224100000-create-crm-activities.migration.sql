@@ -51,7 +51,8 @@ create table if not exists crmActivities.outcomes (
   -- that have it keep it. Null is an outcome that is offered.
   archivedAt timestamptz,
 
-  constraint outcomesKind check (kind in ('call', 'meeting')),
+  -- Of the four kinds of the enum, only these two have outcomes.
+  constraint outcomesKind check (kind = 'call' or kind = 'meeting'),
   constraint outcomesNameGiven check (btrim(name) <> ''),
   constraint outcomesPosition check (position >= 1),
 
@@ -118,7 +119,8 @@ create table if not exists crmActivities.activities (
 
   -- Only a call or a meeting has a duration or an outcome.
   constraint activitiesCallOrMeeting check (
-    kind in ('call', 'meeting')
+    kind = 'call'
+    or kind = 'meeting'
     or (durationMinutes is null and outcomeId is null)
   )
 );

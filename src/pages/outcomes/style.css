@@ -1,0 +1,29 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* The name of a group of outcomes, over its list. */
+  .crm-activities-outcomes-kind {
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* The form stops under the app's top bar when Edit brings it into view. */
+  .crm-activities-outcomes-form {
+    margin-top: var(--space-4);
+    scroll-margin-top: var(--space-16);
+  }
+
+  /* The error keeps its line while it is empty, so nothing under it moves. */
+  .crm-activities-outcomes-error {
+    min-height: calc(var(--text-sm) * var(--leading-body));
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+  }
+
+  /* Wide enough for "Save outcome" and "Add outcome", so the button keeps its size. */
+  .crm-activities-outcomes-save {
+    min-width: 8rem;
+  }
+}

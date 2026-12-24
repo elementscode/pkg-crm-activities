@@ -1,0 +1,203 @@
+import "./style.css";
+import type { ActivitiesData, ActivitiesFilter, ActivitiesLinks } from "./index";
+import { Button, ButtonLink } from "@elements/ui/button";
+import { Input } from "@elements/ui/input";
+import { NativeSelect } from "@elements/ui/native-select";
+import { PageHeader } from "@elements/ui/page-header";
+import { TableFrame } from "@elements/ui/table-frame";
+import { ToolbarForm } from "@elements/ui/toolbar";
+import {
+  ACTIVITY_KINDS,
+  AboutLink,
+  ActivityRow,
+  UserOption,
+  activityCount,
+  formatDayHeading,
+  kindName,
+  listQuery,
+  subjectKey,
+} from "../../models";
+import { ActivityEntry } from "../../templates/activity-entry";
+
+interface Choice {
+  value: string;
+  label: string;
+}
+
+/** The entries of one day. id is the day, which keys the group. */
+interface DayGroup {
+  id: string;
+  rows: ActivityRow[];
+}
+
+const KIND_CHOICES: Choice[] = [{ value: "", label: "Every kind" }].concat(
+  ACTIVITY_KINDS.map((kind) => ({ value: kind, label: `${kindName(kind)}s` })),
+);
+
+const PERIOD_CHOICES: Choice[] = [
+  { value: "", label: "All time" },
+  { value: "today", label: "Today" },
+  { value: "7", label: "Last 7 days" },
+  { value: "30", label: "Last 30 days" },
+  { value: "month", label: "This month" },
+  { value: "year", label: "This year" },
+];
+
+function personChoices(users: UserOption[]): Choice[] {
+  return [{ value: "", label: "Everyone" }].concat(
+    users.map((user) => ({ value: user.id, label: user.name })),
+  );
+}
+
+/**
+ * The query string of the activities page with a filter and a page, as a
+ * link relative to the page: `?kind=call&page=2`.
+ */
+export function activitiesQuery(filter: ActivitiesFilter, page: number = 1): string {
+  return listQuery(
+    {
+      q: filter.q,
+      kind: filter.kind,
+      person: filter.person,
+      period: filter.period,
+    },
+    page,
+  );
+}
+
+/* The id of the filters, which the list follows. A filter or a page is
+   asked for with this id as the address's fragment, so the browser keeps
+   the filters and the list in view. */
+const LIST_ID = "crm-activities-list";
+
+const NO_FILTER: ActivitiesFilter = { kind: "", person: "", period: "", q: "" };
+
+function isFiltered(filter: ActivitiesFilter): boolean {
+  return filter.kind !== "" || filter.person !== "" || filter.period !== "" || filter.q !== "";
+}
+
+/* A filter that changes asks for the page again with the filters in its
+   address. */
+function submitFilters(event: Event): void {
+  (event.target as HTMLSelectElement).form?.requestSubmit();
+}
+
+/* The rows of the page grouped by day. The rows come the latest first. */
+function days(rows: ActivityRow[]): DayGroup[] {
+  const groups: DayGroup[] = [];
+
+  for (const row of rows) {
+    const last = groups[groups.length - 1];
+
+    if (last && last.id === row.occurredOn) {
+      last.rows.push(row);
+    } else {
+      groups.push({ id: row.occurredOn, rows: [row] });
+    }
+  }
+
+  return groups;
+}
+
+/* The records an activity is about, as links. */
+function aboutOf(row: ActivityRow, links: ActivitiesLinks): AboutLink[] {
+  return row.labels.map((label) => {
+    return {
+      id: subjectKey(label),
+      name: label.name,
+      href: links.subject(label.kind, label.id),
+    };
+  });
+}
+
+/**
+ * The content of the activities page: what the whole team logged, the
+ * latest first and grouped by day, one page at a time, with a search of
+ * the subject and the body and filters by kind, by person and by period.
+ * data is what the page's load function returns. links is where the app
+ * routes the page of a record.
+ */
+<Activities (data: ActivitiesData, links: ActivitiesLinks)>
+  <div class="crm-activities-activities stack is-lg">
+    <PageHeader
+      label="Sales"
+      title={data.title}
+      description="Every call, meeting, note and email the team logged, the latest first."
+    />
+
+    <ToolbarForm
+      id={LIST_ID}
+      class="crm-activities-activities-filters"
+      action={`#${LIST_ID}`}
+      label="Filter activities"
+      summary={activityCount(data.total)}
+    >
+      <Input
+        slot="search"
+        type="search"
+        name="q"
+        value={data.filter.q}
+        placeholder="Search subjects and notes"
+        aria-label="Search activities"
+      />
+
+      <NativeSelect
+        name="kind"
+        value={data.filter.kind}
+        options={KIND_CHOICES}
+        aria-label="Kind"
+        onchange={submitFilters}
+      />
+
+      <NativeSelect
+        name="person"
+        value={data.filter.person}
+        options={personChoices(data.users)}
+        aria-label="Done by"
+        onchange={submitFilters}
+      />
+
+      <NativeSelect
+        name="period"
+        value={data.filter.period}
+        options={PERIOD_CHOICES}
+        aria-label="Period"
+        onchange={submitFilters}
+      />
+
+      <ButtonLink
+        slot="actions"
+        variant="ghost"
+        href={`${activitiesQuery(NO_FILTER)}#${LIST_ID}`}
+        disabled={!isFiltered(data.filter)}
+      >
+        Clear filters
+      </ButtonLink>
+      <Button slot="actions" type="submit" variant="outline">Filter</Button>
+    </ToolbarForm>
+
+    <TableFrame
+      page={data.page}
+      pageSize={data.pageSize}
+      total={data.total}
+      href={(page: number) => `${activitiesQuery(data.filter, page)}#${LIST_ID}`}
+      filtered={isFiltered(data.filter)}
+      emptyTitle="No activities yet"
+      emptyDescription="An activity is listed here when someone logs one on a record."
+      filteredTitle="No activities match"
+      filteredDescription="Change the search or the filters."
+    >
+      <div class="crm-activities-activities-days">
+        <section e:for={group of days(data.rows)} class="crm-activities-entry-day">
+          <h2 class="crm-activities-entry-day-name">{formatDayHeading(group.id, data.today)}</h2>
+
+          <ol class="crm-activities-entry-list">
+            <li e:for={row of group.rows} class="crm-activities-entry-item">
+              <ActivityEntry entry={row} users={data.users} about={aboutOf(row, links)} />
+            </li>
+          </ol>
+        </section>
+      </div>
+    </TableFrame>
+  </div>
+</Activities>

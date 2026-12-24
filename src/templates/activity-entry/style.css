@@ -1,0 +1,186 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* The entries of one day, under the day's name. A timeline and the
+     activities page both draw their entries in these. */
+  .crm-activities-entry-day {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  /* The day, as a quiet heading over its entries. */
+  .crm-activities-entry-day-name {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+  }
+
+  .crm-activities-entry-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* The focus goes to an entry after the one before it is deleted and when
+     earlier entries are loaded. It is not a control, so it has no ring. */
+  .crm-activities-entry-item {
+    position: relative;
+    min-width: 0;
+    outline: none;
+  }
+
+  /* The rail: a hairline from under an entry's icon to the icon of the
+     entry after it. The last entry of a day has none. */
+  .crm-activities-entry-item::before {
+    content: "";
+    position: absolute;
+    top: var(--control-height-sm);
+    bottom: calc(-1 * var(--space-5));
+    left: calc(var(--control-height-sm) / 2);
+    width: var(--surface-border-width);
+    background: var(--surface-border);
+  }
+
+  .crm-activities-entry-item:last-child::before {
+    display: none;
+  }
+
+  /* One activity: its icon in a column of its own, then what happened. */
+  .crm-activities-entry {
+    display: grid;
+    grid-template-columns: var(--control-height-sm) minmax(0, 1fr);
+    gap: var(--space-3);
+    align-items: start;
+  }
+
+  /* The icon of the kind, in a hairline circle the timeline's rail runs
+     behind. The page's own color is under it, so the rail stops at it. */
+  .crm-activities-entry-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    border: var(--surface-border-width) solid var(--surface-border);
+    border-radius: var(--radius-full);
+    background: var(--bg);
+    color: var(--ink-soft);
+  }
+
+  .crm-activities-entry-main {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+
+  /* The subject, and at the end of its line the time and the actions. The
+     line is as tall as a small control whether or not it holds a button,
+     so an entry with actions is no taller than one without. */
+  .crm-activities-entry-head {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    min-height: var(--control-height-sm);
+  }
+
+  .crm-activities-entry-subject {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    padding-block-start: var(--space-1);
+    font-weight: var(--weight-medium);
+    line-height: var(--leading-snug);
+    overflow-wrap: anywhere;
+  }
+
+  .crm-activities-entry-end {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--control-height-sm);
+  }
+
+  .crm-activities-entry-time {
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums lining-nums;
+    white-space: nowrap;
+  }
+
+  /* Kind, person, duration and outcome on one quiet line. */
+  .crm-activities-entry-meta {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+
+  /* The body keeps the line breaks a person typed, at a width that reads. */
+  .crm-activities-entry-body {
+    max-width: 70ch;
+    margin: var(--space-1) 0 0;
+    line-height: var(--leading-body);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* A long body shows its first three lines until it is opened. */
+  .crm-activities-entry-body.is-folded {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+  .crm-activities-entry-fold {
+    align-self: flex-start;
+  }
+
+  /* An entry measures itself, so it is laid out for the room it has on a
+     phone and in a narrow column of a wide page alike. */
+  .crm-activities-entry-main {
+    container-type: inline-size;
+  }
+
+  /* In a narrow entry the subject has a line to itself, and the time and
+     the actions are on the line under it, at its two ends. */
+  @container (max-width: 24rem) {
+    .crm-activities-entry-head {
+      flex-wrap: wrap;
+      gap: 0 var(--space-3);
+    }
+
+    .crm-activities-entry-subject {
+      flex-basis: 100%;
+    }
+
+    .crm-activities-entry-end {
+      flex: 1 1 auto;
+      justify-content: space-between;
+    }
+  }
+
+  /* The records the activity is about, as a line of links that wraps. */
+  .crm-activities-entry-about {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin: var(--space-1) 0 0;
+    padding: 0;
+    font-size: var(--text-sm);
+    list-style: none;
+  }
+
+  .crm-activities-entry-about-name {
+    color: var(--ink-soft);
+  }
+}
