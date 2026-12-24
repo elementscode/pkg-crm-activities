@@ -353,8 +353,12 @@ function canChange(row: TimelineEntry, data: TimelineData): boolean {
   return !isSystem(row) && data.details.changeable[peopleKey(row)] === true;
 }
 
-function userChoices(data: TimelineData): Choice[] {
-  return data.users.map((user) => ({ value: user.id, label: user.name }));
+/* The people the form offers for who did the activity: the ones the
+   current person may log for, and the person an edited entry names already. */
+function userChoices(data: TimelineData, draft: Draft): Choice[] {
+  return data.users
+    .filter((user) => user.id === draft.doneByUserId || data.doers.some((each) => each.id === user.id))
+    .map((user) => ({ value: user.id, label: user.name }));
 }
 
 /* The outcomes of the form's kind, after the choice of none, and the
@@ -890,7 +894,7 @@ function today(state: TimelineState): string {
       </Field>
 
       <Field
-        e:if={data.users.length > 1}
+        e:if={userChoices(data, draft).length > 1}
         label="Done by"
         class="crm-activities-timeline-person"
         reserveError={false}
@@ -898,7 +902,7 @@ function today(state: TimelineState): string {
         <NativeSelect
           name="doneByUserId"
           value={draft.doneByUserId}
-          options={userChoices(data)}
+          options={userChoices(data, draft)}
           block
         />
       </Field>

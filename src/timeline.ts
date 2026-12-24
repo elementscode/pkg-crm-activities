@@ -2,6 +2,7 @@ import { LiveTable, Sql, ValidationError, db, sql } from "@elements/app";
 import {
   PinnedSubject,
   authorizeAdded,
+  authorizeDoer,
   changeActivity,
   loggedKind,
   namesOf,
@@ -28,6 +29,7 @@ import {
   TimelineData,
   TimelineDetails,
   TimelineEntry,
+  UserOption,
   isStamp,
   isSystem,
   localStamp,
@@ -142,6 +144,8 @@ function logEntry(item: Partial<TimelineEntry>): TimelineEntry {
     throw new ValidationError("Nobody is signed in to log this activity.");
   }
 
+  authorizeDoer(item.doneByUserId, me);
+
   const pinned: PinnedSubject = { subject, rowId: checkedId(item.id, "An entry of a timeline") };
 
   return db.tx(() => {
@@ -185,6 +189,7 @@ function changeEntry(item: TimelineEntry): TimelineEntry {
 
   authorize(CrmActivitiesAction.Change, { activity: peopleOf(stored) });
   authorizeAdded(stored.subjects, subjectsOf(item, subject));
+  authorizeDoer(item.doneByUserId, currentUser(), stored.doneByUserId);
 
   const changes: ActivityChanges = {
     kind: item.kind,
@@ -260,6 +265,24 @@ function detailsOf(rows: TimelineEntry[]): TimelineDetails {
   return { names: namesOf(refs), changeable };
 }
 
+/* The people the "Done by" choice offers. The hook is asked once, about
+   one other person, whether the current person may log what somebody else
+   did: with yes the choice is everyone, and with no it is the current
+   person alone. authorizeDoer decides each write. */
+function doersOf(users: UserOption[], me: string | null): UserOption[] {
+  const other = users.find((user) => user.id !== me);
+
+  if (other === undefined) {
+    return users;
+  }
+
+  const forOthers = allowed(CrmActivitiesAction.Change, {
+    activity: { loggedByUserId: other.id, doneByUserId: other.id },
+  });
+
+  return forOthers ? users : users.filter((user) => user.id === me);
+}
+
 /**
  * What `<ActivityTimeline>` draws for one record: a live view of the
  * latest activities about it, the names the app's hooks give, and what the
@@ -279,11 +302,14 @@ export function loadTimeline(subject: SubjectRef): TimelineData {
     { orderBy: "occurredAt desc", limit: TIMELINE_PAGE_SIZE },
   );
 
+  const users = userOptions();
+
   return {
     subject: ref,
     entries,
     details: detailsOf(entries.toArray()),
-    users: userOptions(),
+    users,
+    doers: doersOf(users, me),
     outcomes: offeredOutcomes(),
     currentUserId: me,
     canLog: me !== null && allowed(CrmActivitiesAction.Log, { subject: ref }),

@@ -319,6 +319,12 @@ keeps the outcome on those activities and stops offering it.
 | `Change` | `updateActivity`, `deleteActivity` and a timeline's Edit and Delete, for one activity. |
 | `ManageOutcomes` | The `load` of the outcomes page and its four writes. |
 
+The person who did an activity is the signed-in person. A log or a change
+that names another person asks `Change` with that person as both
+`loggedByUserId` and `doneByUserId`, and the person is one the `users` hook
+returns. A hook that lets a manager change every entry lets a manager log
+for the team, and the "Done by" choice then lists the team.
+
 ## Tables
 
 Schema `crmActivities`. Every table has `id`, `createdAt` and `updatedAt`.

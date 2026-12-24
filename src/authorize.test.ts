@@ -1,13 +1,13 @@
 import { ForbiddenError, test, assert, equal, throws, db, uuidv7 } from "@elements/app";
 import { readFileSync, readdirSync } from "#fs";
-import { deleteActivity, logActivity, recordActivity, updateActivity } from "./activities";
+import { deleteActivity, findActivity, logActivity, recordActivity, updateActivity } from "./activities";
 import { allowed, configure } from "./configure";
 import { ActivityKind, CrmActivitiesAction, localStamp, stampDay, stampTime } from "./models";
 import { listOutcomes, moveOutcome, recordOutcome, removeOutcome, restoreOutcome, saveOutcome } from "./outcomes";
 import activitiesLoad from "./pages/activities";
 import outcomesLoad from "./pages/outcomes";
 import { loadTimeline, timelineDetails } from "./timeline";
-import { ADA, RESPONSE, allowOnly, note, record, request, setUp } from "./test-data";
+import { ADA, BEN, RESPONSE, allowOnly, note, record, request, setUp } from "./test-data";
 
 const ACTIONS = [
   CrmActivitiesAction.Read,
@@ -336,6 +336,65 @@ test("authorize", () => {
     assert(told.includes("Log deal"), told.join(", "));
     assert(told.includes(`Change ${ADA.id}`), told.join(", "));
     assert(told.includes("ManageOutcomes"), told.join(", "));
+  });
+
+  test("a person logs what they did, and what another person did only with Change for that person's own entries", () => {
+    const made = rows();
+    let me = BEN.id;
+
+    // The hook of an app: Ada, the manager, changes every entry, and anyone
+    // else the entries they logged or did.
+    configure({
+      currentUserId: () => me,
+      users: () => [ADA, BEN],
+      authorize: (action, about) => {
+        if (action !== CrmActivitiesAction.Change || me === ADA.id) {
+          return true;
+        }
+
+        return about.activity?.loggedByUserId === me || about.activity?.doneByUserId === me;
+      },
+    });
+
+    const typed = { kind: ActivityKind.Note, subject: "Called", subjects: [made.company] };
+    const mine = logActivity(typed);
+
+    equal([mine.loggedByUserId, mine.doneByUserId], [BEN.id, BEN.id]);
+    equal(logActivity({ ...typed, doneByUserId: BEN.id }).doneByUserId, BEN.id);
+
+    const row = loadTimeline(made.company).entries.toArray().find((each) => each.activityId === mine.id);
+    const before = counts();
+
+    const calls: Calls = {
+      "logActivity for Ada": () => logActivity({ ...typed, doneByUserId: ADA.id }),
+      "a timeline's insert for Ada": () => made.view.insert({ ...typedEntry(), doneByUserId: ADA.id }),
+      "updateActivity that names Ada": () => updateActivity(mine.id, { doneByUserId: ADA.id }),
+      "a timeline's update that names Ada": () => made.view.update({ ...row!, doneByUserId: ADA.id }),
+    };
+
+    for (const [name, call] of Object.entries(calls)) {
+      const err = throws(call);
+
+      assert(err instanceof ForbiddenError, `${name} threw ${err}`);
+    }
+
+    equal(counts(), before, "nothing was written");
+    equal(findActivity(mine.id).doneByUserId, BEN.id);
+    equal(loadTimeline(made.company).doers, [BEN], "the choice offers the rep alone");
+
+    me = ADA.id;
+    assert(throws(() => logActivity({ ...typed, doneByUserId: uuidv7() })) instanceof ForbiddenError, "a person the app does not offer");
+    equal(logActivity({ ...typed, doneByUserId: BEN.id }).doneByUserId, BEN.id, "a manager logs for a rep");
+    equal(updateActivity(mine.id, { doneByUserId: ADA.id }).doneByUserId, ADA.id);
+    equal(loadTimeline(made.company).doers, [ADA, BEN]);
+
+    // An entry keeps the person it names when another person edits it.
+    me = BEN.id;
+
+    const adas = logActivity(typed);
+
+    equal(updateActivity(adas.id, { subject: "Renamed" }).doneByUserId, BEN.id);
+    equal(updateActivity(mine.id, { subject: "Renamed", doneByUserId: ADA.id }).doneByUserId, ADA.id, "the stored person is kept");
   });
 
   test("the functions an app calls from its own code ask no hook", () => {

@@ -262,14 +262,17 @@ export interface TimelineDetails {
 
 /**
  * What `<ActivityTimeline>` draws, from `loadTimeline`. entries is the live
- * view of the record's activities, the newest first. now is the app
- * server's clock when the page was made, "2026-12-24T14:30".
+ * view of the record's activities, the newest first. users is the team,
+ * for names, and doers the people the "Done by" choice offers the current
+ * person. now is the app server's clock when the page was made,
+ * "2026-12-24T14:30".
  */
 export interface TimelineData {
   subject: SubjectRef;
   entries: LiveView<TimelineEntry>;
   details: TimelineDetails;
   users: UserOption[];
+  doers: UserOption[];
   outcomes: Outcome[];
   currentUserId: string | null;
   canLog: boolean;

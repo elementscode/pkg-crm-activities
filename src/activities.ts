@@ -1,6 +1,6 @@
-import { NotFoundError, Sql, ValidationError, db, sql, uuidv7 } from "@elements/app";
+import { ForbiddenError, NotFoundError, Sql, ValidationError, db, sql, uuidv7 } from "@elements/app";
 import { checkedDay, checkedId, checkedSubject, checkedSubjects, isId, required, typed } from "./checks";
-import { authorize, currentUser, subjectLabels } from "./configure";
+import { authorize, currentUser, subjectLabels, userOptions } from "./configure";
 import {
   Activity,
   ActivityChanges,
@@ -440,7 +440,41 @@ export function logActivity(input: Omit<NewActivity, "loggedByUserId">): Activit
     throw new ValidationError("Nobody is signed in to log this activity.");
   }
 
+  authorizeDoer(input.doneByUserId, me);
+
   return recordActivity({ ...input, kind: loggedKind(input.kind), subjects, loggedByUserId: me });
+}
+
+/**
+ * Decides who did an activity a browser sent. The signed-in person did it,
+ * and so did the person the stored activity names already. Any other person
+ * has to be one the app's users hook offers, and the caller needs the Change
+ * action for that person's own entries: the hook is asked about an activity
+ * that person both logged and did. A caller the hook lets change only their
+ * own entries so logs only what they did themselves.
+ *
+ * @server
+ */
+export function authorizeDoer(doneByUserId: unknown, me: string | null, stored?: string): void {
+  if (doneByUserId === undefined || doneByUserId === null || doneByUserId === stored) {
+    return;
+  }
+
+  if (me === null) {
+    throw new ForbiddenError();
+  }
+
+  if (doneByUserId === me) {
+    return;
+  }
+
+  const doer = checkedId(doneByUserId, "The person who did the activity");
+
+  if (!userOptions().some((user) => user.id === doer)) {
+    throw new ForbiddenError();
+  }
+
+  authorize(CrmActivitiesAction.Change, { activity: { loggedByUserId: doer, doneByUserId: doer } });
 }
 
 /**
@@ -478,6 +512,7 @@ export function updateActivity(id: string, changes: ActivityChanges): Activity {
   });
 
   authorizeAdded(stored.subjects, changes.subjects);
+  authorizeDoer(changes.doneByUserId, currentUser(), stored.doneByUserId);
 
   return changeActivity(stored.id, changes);
 }
