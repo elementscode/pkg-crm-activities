@@ -62,14 +62,12 @@ export default function route(req: Request, res: Response) {
 ```
 
 ```ehtml app/pages/company/template.ehtml
-import "#app/shared/styles/page.css";
+import "./style.css";
 import type { TimelineData } from "@elements/crm-activities/models";
 import { ActivityTimeline } from "@elements/crm-activities/templates/activity-timeline";
 
 <html lang="en" (timeline: TimelineData)>
-  <head>
-    <title>Company</title>
-  </head>
+  <head><title>Company</title></head>
   <body>
     <main class="page-shell">
       <ActivityTimeline
@@ -81,8 +79,12 @@ import { ActivityTimeline } from "@elements/crm-activities/templates/activity-ti
 </html>
 ```
 
+```css app/pages/company/style.css
+@import "#app/shared/styles/page.css";
+```
+
 `links.subject` returns the address of a record's page, or `null` for a
-record the app has no page for. A package page has the same two files, with
+record the app has no page for. A package page has the same three files, with
 the folder's name in the two import paths, the tag and the data type:
 
 ```ts app/pages/activities/index.ts
@@ -96,14 +98,12 @@ export default function route(req: Request, res: Response) {
 ```
 
 ```ehtml app/pages/activities/template.ehtml
-import "#app/shared/styles/page.css";
+import "./style.css";
 import type { ActivitiesData } from "@elements/crm-activities/pages/activities";
 import { Activities } from "@elements/crm-activities/pages/activities/template";
 
 <html lang="en" (data: ActivitiesData)>
-  <head>
-    <title>{data.title}</title>
-  </head>
+  <head><title>{data.title}</title></head>
   <body>
     <main class="page-shell">
       <Activities {data} links={{ subject: (kind, id) => `/${kind}/${id}` }} />
