@@ -199,10 +199,12 @@ test("timeline", () => {
 
     equal(loadTimeline(person).entries.toArray().length, 0);
 
+    const open = loadTimeline(person).entries;
+
     setUp({ currentUserId: () => null });
 
-    equal(loadTimeline(person).canLog, false);
-    assert(throws(() => loadTimeline(person).entries.insert(typed())) instanceof ValidationError, "nobody signed in");
+    assert(throws(() => loadTimeline(person)) instanceof ForbiddenError, "nobody signed in reads no timeline");
+    assert(throws(() => open.insert(typed())) instanceof ForbiddenError, "nobody signed in logs nothing");
   });
 
   test("a next step is given to the app's hook with the activity, in plain values", () => {

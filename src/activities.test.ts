@@ -1,4 +1,4 @@
-import { NotFoundError, ValidationError, test, assert, equal, throws, db } from "@elements/app";
+import { ForbiddenError, NotFoundError, ValidationError, test, assert, equal, throws, db } from "@elements/app";
 import {
   changeActivity,
   countByDay,
@@ -215,7 +215,10 @@ test("activities", () => {
 
     setUp({ currentUserId: () => null });
 
-    invalid(() => logActivity({ kind: ActivityKind.Note, subject: "x", subjects: [company] }), "Nobody is signed in");
+    assert(
+      throws(() => logActivity({ kind: ActivityKind.Note, subject: "x", subjects: [company] })) instanceof ForbiddenError,
+      "nobody signed in",
+    );
   });
 
   test("a system entry is written by recordActivity alone, and nothing changes it", () => {

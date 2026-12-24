@@ -1,4 +1,5 @@
 import { ForbiddenError, test, assert, equal, throws, db, uuidv7 } from "@elements/app";
+import { readFileSync, readdirSync } from "#fs";
 import { deleteActivity, logActivity, recordActivity, updateActivity } from "./activities";
 import { allowed, configure } from "./configure";
 import { ActivityKind, CrmActivitiesAction, localStamp, stampDay, stampTime } from "./models";
@@ -149,7 +150,76 @@ function allRefuse(made: Rows): void {
   equal(counts(), before);
 }
 
+/* The names of the `@rpc` functions in the package's source and of its page
+   folders, read from the files, so a function added later and left out of
+   guarded() fails the test that compares the two. */
+function browserReachable(): string[] {
+  const src = `${process.cwd()}/src`;
+  const names: string[] = [];
+
+  for (const file of readdirSync(src)) {
+    if (!file.endsWith(".ts") || file.endsWith(".test.ts")) {
+      continue;
+    }
+
+    const text = readFileSync(`${src}/${file}`, "utf8");
+
+    for (const found of text.matchAll(/@rpc\b[^/]*\*\/\s*export (?:async )?function (\w+)/g)) {
+      names.push(found[1]);
+    }
+  }
+
+  for (const folder of readdirSync(`${src}/pages`)) {
+    names.push(`${folder} load`);
+  }
+
+  return names.sort();
+}
+
 test("authorize", () => {
+  test("guarded() names every @rpc function, every page and every write of the live timeline", () => {
+    const named = Object.values(guarded(rows())).flatMap((calls) => Object.keys(calls)).sort();
+
+    equal(named, [
+      ...browserReachable(),
+      "a timeline's delete",
+      "a timeline's insert",
+      "a timeline's update",
+      "loadTimeline",
+    ].sort());
+  });
+
+  test("signed out, every function refuses before the hook is asked and writes nothing", () => {
+    const made = rows();
+    const before = counts();
+    let asked = 0;
+
+    configure({
+      currentUserId: () => null,
+
+      authorize: () => {
+        asked += 1;
+
+        return true;
+      },
+    });
+
+    allRefuse(made);
+    equal(allowed(CrmActivitiesAction.Read), false);
+    equal(asked, 0, "the hook is not asked about nobody");
+    equal(counts(), before);
+
+    const answers: unknown[] = [undefined, "", 0, false];
+
+    for (const answer of answers) {
+      configure({ currentUserId: (() => answer) as never, authorize: () => true });
+      assert(throws(() => loadTimeline(made.company)) instanceof ForbiddenError, `${String(answer)} is nobody`);
+    }
+
+    configure({ authorize: () => true });
+    allRefuse(made);
+  });
+
   test("a hook that refuses Read refuses the timeline and its details and nothing else", async () => {
     await refusesOnly(CrmActivitiesAction.Read);
   });

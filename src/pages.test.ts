@@ -1,7 +1,7 @@
 import { test, assert, equal } from "@elements/app";
 import { recordActivity } from "./activities";
 import { ACTIVITIES_PAGE_SIZE } from "./configure";
-import { ActivityKind, TimelineChange, TimelineChangeKind, addDays, localStamp, stampDay } from "./models";
+import { ActivityKind, CrmActivitiesAction, TimelineChange, TimelineChangeKind, addDays, localStamp, stampDay } from "./models";
 import { offeredOutcomes } from "./outcomes";
 import activitiesLoad from "./pages/activities";
 import { Activities } from "./pages/activities/template";
@@ -257,7 +257,7 @@ test("pages", () => {
   });
 
   test("a timeline with no activity says so, and a person who may not log has no form", () => {
-    setUp({ currentUserId: () => null });
+    setUp({ authorize: (action) => action !== CrmActivitiesAction.Log });
 
     const data = loadTimeline(record("deal"));
     const page = clean(new ActivityTimeline({ data, links: LINKS }).toHtml());

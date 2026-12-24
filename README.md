@@ -27,16 +27,38 @@ None.
 ### Setup
 
 ```ts setup/packages.ts
+import * as auth from "@elements/auth";
 import * as crmActivities from "@elements/crm-activities";
+import { CrmActivitiesAction } from "@elements/crm-activities/models";
 
 crmActivities.configure({
-  authorize: () => true,
-  currentUserId: () => "3f2b8c1e-6a4d-4e9b-8c7a-5d1e2f3a4b6c",
+  authorize: (action) => {
+    switch (action) {
+      case CrmActivitiesAction.Read:
+      case CrmActivitiesAction.ReadAll:
+      case CrmActivitiesAction.Log:
+      case CrmActivitiesAction.Change:
+        auth.requireRoles(["staff"]);
+
+        return true;
+
+      case CrmActivitiesAction.ManageOutcomes:
+        auth.requireRoles(["owner"]);
+
+        return true;
+
+      default:
+        return false;
+    }
+  },
+  currentUserId: () => auth.currentUser()?.id ?? null,
 });
 ```
 
-These two hooks make the timeline and both pages work in an app with no
-users. Each id is a UUID.
+These two hooks make the timeline and both pages work, and this call takes
+both from `@elements/auth`. Every page and function is for a signed-in user:
+with nobody signed in the package refuses with a `ForbiddenError` before it
+asks `authorize`. Each id is a UUID.
 
 ### Routes
 
@@ -128,35 +150,42 @@ import { Activities } from "@elements/crm-activities/pages/activities/template";
 
 ### Hooks
 
-An app with sessions passes the five hooks. This `authorize` lets a rep
-change the entries the rep logged and a manager change every entry:
+An app with users passes the five hooks. This `authorize` lets a person with
+the `staff` role change the entries they logged and one with the `manager`
+role change every entry:
 
 ```ts setup/packages.ts
-import { AuthError, db, session } from "@elements/app";
+import { db } from "@elements/app";
+import * as auth from "@elements/auth";
 import * as crmActivities from "@elements/crm-activities";
 import { CrmActivitiesAction } from "@elements/crm-activities/models";
 import type { CrmActivitiesRequest } from "@elements/crm-activities/models";
-import { MANAGER_ID, USERS, labelsOf } from "#app/shared/records";
+import { USERS, labelsOf } from "#app/shared/records";
 
 function authorize(action: CrmActivitiesAction, about: CrmActivitiesRequest): boolean {
-  if (!session.isLoggedIn()) {
-    throw new AuthError();
-  }
+  const user = auth.requireRoles(["staff"]);
+  const manager = user.roles.includes("manager");
 
-  if (session.userId() === MANAGER_ID) {
-    return true;
-  }
+  switch (action) {
+    case CrmActivitiesAction.Read:
+    case CrmActivitiesAction.Log:
+      return true;
 
-  if (action === CrmActivitiesAction.Change) {
-    return about.activity?.loggedByUserId === session.userId();
-  }
+    case CrmActivitiesAction.Change:
+      return manager || about.activity?.loggedByUserId === user.id;
 
-  return action === CrmActivitiesAction.Read || action === CrmActivitiesAction.Log;
+    case CrmActivitiesAction.ReadAll:
+    case CrmActivitiesAction.ManageOutcomes:
+      return manager;
+
+    default:
+      return false;
+  }
 }
 
 crmActivities.configure({
   authorize,
-  currentUserId: () => (session.isLoggedIn() ? session.userId() : null),
+  currentUserId: () => auth.currentUser()?.id ?? null,
   users: () => USERS,
   subjects: labelsOf,
   createFollowUp: (followUp) => {
@@ -261,13 +290,12 @@ that also run in the browser, `kindName`, `formatDuration`, `formatTime` and
 
 ## Hooks
 
-The package awaits each hook. `authorize` is required, and `currentUserId`
-is required to log from a page.
+The package awaits each hook. `authorize` and `currentUserId` are required.
 
 | Hook | Type | What the app supplies |
 |---|---|---|
 | `authorize` | `(action: CrmActivitiesAction, about: CrmActivitiesRequest) => boolean \| Promise<boolean>` | `true` to allow the action. Any other answer, and no hook, is a `ForbiddenError`. An error the hook throws is thrown on unchanged. `about.subject` is the record for `Read` and `Log`. `about.activity` is `{ loggedByUserId, doneByUserId }` for `Change`. |
-| `currentUserId` | `() => string \| null \| Promise<string \| null>` | The signed-in person's id, who is logging. |
+| `currentUserId` | `() => string \| null \| Promise<string \| null>` | The signed-in person's id, who is logging. `null` is nobody, and every page and function then throws a `ForbiddenError`. |
 | `users` | `() => UserOption[] \| Promise<UserOption[]>` | The team as `{ id, name }`, for names, the "Done by" choice and the person filter. |
 | `subjects` | `(subjects: SubjectRef[]) => SubjectLabel[] \| Promise<SubjectLabel[]>` | The name of each record, called once for a page. A record left out is shown as its kind. |
 | `createFollowUp` | `(followUp: FollowUpRequest) => unknown` | Creates the next step: `{ title, dueOn, userId, activity }`. It runs in the `db.tx()` that writes the activity, so a throw undoes the activity. |

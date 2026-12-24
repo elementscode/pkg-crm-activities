@@ -21,12 +21,14 @@ export const ACTIVITIES_PAGE_SIZE = 50;
  */
 export interface CrmActivitiesHooks {
   /**
-   * Decides whether the current session may take an action. It returns
+   * Decides whether the signed-in user may take an action. It returns
    * true to allow it. Any other answer refuses: false, nothing, or no
-   * `authorize` passed. It may also throw to refuse, such as an AuthError
-   * that sends a signed-out person to sign in, and that error is thrown on
-   * unchanged. Every page's load function, every `@rpc` function and every
-   * handler of the live timeline calls it first. about names the record
+   * `authorize` passed. It may also throw to refuse, and that error is
+   * thrown on unchanged. Every page's load function, every `@rpc` function
+   * and every handler of the live timeline calls it first. With nobody
+   * signed in, which is a `currentUserId` that answers null or is not
+   * passed, the package refuses with a ForbiddenError and does not call
+   * it. about names the record
    * whose timeline is read or written, and for Change the people of the
    * activity, so a hook can allow a rep their own entries and a manager
    * anyone's.
@@ -35,7 +37,7 @@ export interface CrmActivitiesHooks {
 
   /**
    * The id of the current user: who is logging an activity. Null, or no
-   * hook, is nobody, and nothing can be logged from a page.
+   * hook, is nobody, and the package refuses every request of nobody.
    */
   currentUserId?: () => string | null | Promise<string | null>;
 
@@ -75,8 +77,9 @@ export function configure(fns?: CrmActivitiesHooks): void {
 
 /**
  * Throws unless the app's `authorize` hook returns true for the action.
- * The package decides: no hook, false, nothing or any other answer is a
- * ForbiddenError. An error the hook throws is thrown on unchanged.
+ * The package decides: no hook, nobody signed in, false, nothing or any
+ * other answer is a ForbiddenError. An error the hook throws is thrown on
+ * unchanged.
  *
  * The build awaits the call, because the hook may read the app's database.
  *
@@ -92,7 +95,17 @@ export async function authorizeAsync(
   action: CrmActivitiesAction,
   about: CrmActivitiesRequest = {},
 ): Promise<void> {
-  if (!hooks.authorize || (await hooks.authorize(action, about)) !== true) {
+  if (!hooks.authorize) {
+    throw new ForbiddenError();
+  }
+
+  // Nobody is signed in. The package has no public action, so it refuses
+  // here and the hook is never asked to decide for nobody.
+  if ((await currentUserAsync()) === null) {
+    throw new ForbiddenError();
+  }
+
+  if ((await hooks.authorize(action, about)) !== true) {
     throw new ForbiddenError();
   }
 }
@@ -142,7 +155,9 @@ export function currentUser(): string | null {
 
 /** @server */
 export async function currentUserAsync(): Promise<string | null> {
-  return hooks.currentUserId ? await hooks.currentUserId() : null;
+  const userId = hooks.currentUserId ? await hooks.currentUserId() : null;
+
+  return typeof userId === "string" && userId !== "" ? userId : null;
 }
 
 /**
