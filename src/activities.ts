@@ -1,0 +1,687 @@
+import { NotFoundError, Sql, ValidationError, db, sql, uuidv7 } from "@elements/app";
+import { checkedDay, checkedId, checkedSubject, checkedSubjects, isId, required, typed } from "./checks";
+import { authorize, currentUser, subjectLabels } from "./configure";
+import {
+  Activity,
+  ActivityChanges,
+  ActivityFilter,
+  ActivityKind,
+  ActivityRow,
+  CrmActivitiesAction,
+  DayCount,
+  KindCount,
+  NewActivity,
+  Paged,
+  SubjectLabel,
+  SubjectRef,
+  UserCount,
+  addDays,
+  hasOutcome,
+  isKind,
+  kindWord,
+  sameSubject,
+  subjectKey,
+} from "./models";
+
+/* How far past the server's clock a time may be and still be taken as now.
+   A person's own clock can run a few minutes ahead. */
+const CLOCK_SLACK = 5 * 60 * 1000;
+
+/**
+ * The time zone the app server's process runs in, by its IANA name. Every
+ * query that turns an instant into a day or a time of day names it, so a
+ * page shows the day the server's clock shows.
+ *
+ * @server
+ */
+export function serverZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/**
+ * The instant a day starts on the app server's clock.
+ *
+ * @server
+ */
+export function dayStart(day: string): Date {
+  return new Date(`${day}T00:00:00`);
+}
+
+/**
+ * The columns of an activity, for a query that reads
+ * crmActivities.activities as `a`. subjects is every record the activity is
+ * about, in one order.
+ *
+ * @server
+ */
+export function activityColumns(): Sql {
+  return sql`
+    a.id,
+    a.createdAt,
+    a.updatedAt,
+    a.kind,
+    a.occurredAt,
+    a.loggedByUserId,
+    a.doneByUserId,
+    a.subject,
+    a.body,
+    a.durationMinutes,
+    a.outcomeId,
+    (
+      select json_agg(
+        json_build_object('kind', about.subjectKind, 'id', about.subjectId)
+        order by about.subjectKind, about.subjectId
+      )
+      from crmActivities.activitySubjects about
+      where about.activityId = a.id
+    ) as subjects
+  `;
+}
+
+/* The subject row a caller wants a certain id for: a live timeline's row
+   has the id its browser made. */
+export interface PinnedSubject {
+  subject: SubjectRef;
+  rowId: string;
+}
+
+/* What an activity is, checked. */
+function checkedKind(kind: unknown): ActivityKind {
+  if (!isKind(kind)) {
+    throw new ValidationError("An activity is a call, a meeting, a note or an email.");
+  }
+
+  return kind;
+}
+
+/* When an activity happened: an instant that is not after now. */
+function checkedOccurredAt(at: Date | undefined): Date {
+  const now = Date.now();
+
+  if (at === undefined) {
+    return new Date(now);
+  }
+
+  const time = new Date(at).getTime();
+
+  if (Number.isNaN(time)) {
+    throw new ValidationError("When the activity happened must be a day and a time.");
+  }
+
+  if (time > now + CLOCK_SLACK) {
+    throw new ValidationError("An activity is something that happened. Its time cannot be after now.");
+  }
+
+  return new Date(Math.min(time, now));
+}
+
+/* The duration of a call or a meeting in whole minutes, up to a day. */
+function checkedDuration(kind: ActivityKind, minutes: number | null | undefined): number | null {
+  if (minutes === null || minutes === undefined) {
+    return null;
+  }
+
+  if (!hasOutcome(kind)) {
+    throw new ValidationError("Only a call or a meeting has a duration.");
+  }
+
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+    throw new ValidationError("A duration is from 1 minute to 24 hours.");
+  }
+
+  return minutes;
+}
+
+/* The outcome of a call or a meeting: one of the outcomes of its kind. */
+function checkedOutcome(kind: ActivityKind, outcomeId: string | null | undefined): string | null {
+  if (outcomeId === null || outcomeId === undefined || outcomeId === "") {
+    return null;
+  }
+
+  if (!hasOutcome(kind)) {
+    throw new ValidationError("Only a call or a meeting has an outcome.");
+  }
+
+  const outcome = isId(outcomeId)
+    ? db.query<{ kind: ActivityKind }>`
+        select o.kind
+        from crmActivities.outcomes o
+        where o.id = ${outcomeId}
+      `.first()
+    : undefined;
+
+  if (!outcome || outcome.kind !== kind) {
+    throw new ValidationError(`That is not an outcome of a ${kind}.`);
+  }
+
+  return outcomeId;
+}
+
+/* Writes one row for each record an activity is about. */
+function insertSubjects(activityId: string, subjects: SubjectRef[], pinned?: PinnedSubject): void {
+  const rowIds = subjects.map((subject) => {
+    return pinned && sameSubject(pinned.subject, subject) ? pinned.rowId : uuidv7();
+  });
+
+  db.query`
+    insert into crmActivities.activitySubjects (
+      id,
+      activityId,
+      subjectKind,
+      subjectId
+    )
+    select
+      line.rowId,
+      ${activityId},
+      line.subjectKind,
+      line.subjectId
+    from unnest(
+      ${rowIds}::uuid[],
+      ${subjects.map((subject) => subject.kind)}::text[],
+      ${subjects.map((subject) => subject.id)}::uuid[]
+    ) as line (rowId, subjectKind, subjectId)
+  `;
+}
+
+/**
+ * One activity, or a NotFoundError.
+ *
+ * @server
+ */
+export function findActivity(id: string): Activity {
+  if (!isId(id)) {
+    throw new NotFoundError("No activity has that id.");
+  }
+
+  return db.query<Activity>`
+    select ${activityColumns()}
+    from crmActivities.activities a
+    where a.id = ${id}
+  `.firstOrThrow("No activity has that id.");
+}
+
+/**
+ * Writes an activity with no access check and no current user, for an
+ * app's own code: a seed, an import, or a job that logs an email the app
+ * sent. With no occurredAt it happened now, and with no doneByUserId the
+ * person who logged it did it. Every open timeline of a record it is about
+ * shows it at once.
+ *
+ * @server
+ */
+export function recordActivity(input: NewActivity, pinned?: PinnedSubject): Activity {
+  const kind = checkedKind(input.kind);
+  const subjects = checkedSubjects(input.subjects);
+  const loggedByUserId = checkedId(input.loggedByUserId, "The person who logged the activity");
+
+  return db.tx(() => {
+    const written = db.query<{ id: string }>`
+      insert into crmActivities.activities (
+        kind,
+        occurredAt,
+        loggedByUserId,
+        doneByUserId,
+        subject,
+        body,
+        durationMinutes,
+        outcomeId
+      ) values (
+        ${kind}::crmActivities.activityKind,
+        ${checkedOccurredAt(input.occurredAt)},
+        ${loggedByUserId},
+        ${checkedId(input.doneByUserId ?? loggedByUserId, "The person who did the activity")},
+        ${required(input.subject, "A subject")},
+        ${typed(input.body)}::text,
+        ${checkedDuration(kind, input.durationMinutes)}::int,
+        ${checkedOutcome(kind, input.outcomeId)}::uuid
+      )
+      returning id
+    `.firstOrThrow();
+
+    insertSubjects(written.id, subjects, pinned);
+
+    return findActivity(written.id);
+  });
+}
+
+/**
+ * Changes an activity with no access check, for an app's own code. A field
+ * left out keeps its value. A call or a meeting that becomes a note or an
+ * email loses its duration and its outcome, and a call that becomes a
+ * meeting loses its outcome, unless the changes give new ones. subjects
+ * replaces the records the activity is about. Two changes to one activity
+ * at the same moment are applied one after the other.
+ *
+ * @server
+ */
+export function changeActivity(id: string, changes: ActivityChanges, pinned?: PinnedSubject): Activity {
+  return db.tx(() => {
+    if (!isId(id)) {
+      throw new NotFoundError("No activity has that id.");
+    }
+
+    // The row is locked first, so a second change waits and then reads what
+    // this one wrote.
+    db.query`
+      select a.id
+      from crmActivities.activities a
+      where a.id = ${id}
+      for update
+    `.firstOrThrow("No activity has that id.");
+
+    const stored = findActivity(id);
+    const kind = changes.kind === undefined ? stored.kind : checkedKind(changes.kind);
+    const kept = kind === stored.kind;
+    const duration = changes.durationMinutes === undefined && hasOutcome(kind)
+      ? stored.durationMinutes
+      : changes.durationMinutes;
+    const outcomeId = changes.outcomeId === undefined && kept ? stored.outcomeId : changes.outcomeId;
+
+    db.query`
+      update crmActivities.activities a
+      set
+        kind = ${kind}::crmActivities.activityKind,
+        occurredAt = ${changes.occurredAt === undefined ? stored.occurredAt : checkedOccurredAt(changes.occurredAt)},
+        doneByUserId = ${checkedId(changes.doneByUserId ?? stored.doneByUserId, "The person who did the activity")},
+        subject = ${required(changes.subject ?? stored.subject, "A subject")},
+        body = ${changes.body === undefined ? stored.body : typed(changes.body)}::text,
+        durationMinutes = ${checkedDuration(kind, duration)}::int,
+        outcomeId = ${checkedOutcome(kind, outcomeId)}::uuid
+      where a.id = ${stored.id}
+    `;
+
+    if (changes.subjects !== undefined) {
+      replaceSubjects(stored, checkedSubjects(changes.subjects), pinned);
+    }
+
+    return findActivity(stored.id);
+  });
+}
+
+/* Makes the records of an activity the given ones: the rows of records no
+   longer named go, and a row is written for each new one. A record that
+   stays keeps its row. */
+function replaceSubjects(stored: Activity, subjects: SubjectRef[], pinned?: PinnedSubject): void {
+  const added = subjects.filter((subject) => {
+    return !stored.subjects.some((each) => sameSubject(each, subject));
+  });
+
+  db.query`
+    delete from crmActivities.activitySubjects s
+    where
+      s.activityId = ${stored.id}
+      and not exists (
+        select 1
+        from unnest(
+          ${subjects.map((subject) => subject.kind)}::text[],
+          ${subjects.map((subject) => subject.id)}::uuid[]
+        ) as kept (subjectKind, subjectId)
+        where
+          kept.subjectKind = s.subjectKind
+          and kept.subjectId = s.subjectId
+      )
+  `;
+
+  if (added.length > 0) {
+    insertSubjects(stored.id, added, pinned);
+  }
+}
+
+/**
+ * Deletes an activity with no access check, for an app's own code. It
+ * leaves every timeline it was on.
+ *
+ * @server
+ */
+export function removeActivity(id: string): void {
+  const stored = findActivity(id);
+
+  db.query`
+    delete from crmActivities.activities a
+    where a.id = ${stored.id}
+  `;
+}
+
+/**
+ * Takes a record off every activity, for an app that deletes the record,
+ * and returns how many activities were deleted with it: the ones that were
+ * about no other record.
+ *
+ * @server
+ */
+export function forgetSubject(subject: SubjectRef): number {
+  const ref = checkedSubject(subject);
+
+  return db.tx(() => {
+    const alone = db.query<{ id: string }>`
+      delete from crmActivities.activities a
+      where
+        exists (
+          select 1
+          from crmActivities.activitySubjects s
+          where
+            s.activityId = a.id
+            and s.subjectKind = ${ref.kind}
+            and s.subjectId = ${ref.id}
+        )
+        and not exists (
+          select 1
+          from crmActivities.activitySubjects other
+          where
+            other.activityId = a.id
+            and (other.subjectKind, other.subjectId) <> (${ref.kind}, ${ref.id}::uuid)
+        )
+      returning a.id
+    `.all();
+
+    db.query`
+      delete from crmActivities.activitySubjects s
+      where
+        s.subjectKind = ${ref.kind}
+        and s.subjectId = ${ref.id}
+    `;
+
+    return alone.length;
+  });
+}
+
+/**
+ * Logs an activity as the current user, from the app's currentUserId hook.
+ * It needs the Log action for each record the activity is about.
+ *
+ * @rpc
+ */
+export function logActivity(input: Omit<NewActivity, "loggedByUserId">): Activity {
+  const subjects = checkedSubjects(input.subjects);
+
+  for (const subject of subjects) {
+    authorize(CrmActivitiesAction.Log, { subject });
+  }
+
+  const me = currentUser();
+
+  if (me === null) {
+    throw new ValidationError("Nobody is signed in to log this activity.");
+  }
+
+  return recordActivity({ ...input, subjects, loggedByUserId: me });
+}
+
+/**
+ * Changes an activity. It needs the Change action, and the hook is given
+ * who logged the activity and who did it.
+ *
+ * @rpc
+ */
+export function updateActivity(id: string, changes: ActivityChanges): Activity {
+  const stored = findActivity(id);
+
+  authorize(CrmActivitiesAction.Change, {
+    activity: { loggedByUserId: stored.loggedByUserId, doneByUserId: stored.doneByUserId },
+  });
+
+  return changeActivity(stored.id, changes);
+}
+
+/**
+ * Deletes an activity. It needs the Change action, and the hook is given
+ * who logged the activity and who did it.
+ *
+ * @rpc
+ */
+export function deleteActivity(id: string): void {
+  const stored = findActivity(id);
+
+  authorize(CrmActivitiesAction.Change, {
+    activity: { loggedByUserId: stored.loggedByUserId, doneByUserId: stored.doneByUserId },
+  });
+
+  removeActivity(stored.id);
+}
+
+/* The words of a search as a query of the search column: every word, or a
+   word that starts with it. Null for a search with no letter or digit. */
+function searchQuery(search: string | undefined): string | null {
+  const words = (search ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word !== "");
+
+  return words.length === 0 ? null : words.map((word) => `${word}:*`).join(" & ");
+}
+
+/* The where clause of an activity filter. */
+function activityFilter(filter: ActivityFilter): Sql {
+  const filters: Sql[] = [sql`true`];
+  const words = searchQuery(filter.search);
+
+  if (filter.kind !== undefined) {
+    filters.push(sql`a.kind = ${checkedKind(filter.kind)}::crmActivities.activityKind`);
+  }
+
+  if (filter.doneByUserId !== undefined) {
+    filters.push(sql`a.doneByUserId = ${checkedId(filter.doneByUserId, "A person")}`);
+  }
+
+  if (filter.fromOn !== undefined) {
+    filters.push(sql`a.occurredAt >= ${dayStart(checkedDay(filter.fromOn, "The first day"))}`);
+  }
+
+  if (filter.toOn !== undefined) {
+    filters.push(sql`a.occurredAt < ${dayStart(addDays(checkedDay(filter.toOn, "The last day"), 1))}`);
+  }
+
+  if (words !== null) {
+    filters.push(sql`a.search @@ to_tsquery('simple', ${words})`);
+  }
+
+  if (filter.subject !== undefined) {
+    const subject = checkedSubject(filter.subject);
+
+    filters.push(sql`
+      exists (
+        select 1
+        from crmActivities.activitySubjects s
+        where
+          s.activityId = a.id
+          and s.subjectKind = ${subject.kind}
+          and s.subjectId = ${subject.id}
+      )
+    `);
+  }
+
+  return sql.join(filters, sql` and `);
+}
+
+/* An activity row without the names of its records. */
+type UnnamedRow = Omit<ActivityRow, "labels">;
+
+/* Gives each row the names of its records, with one call of the app's
+   subjects hook for every record the rows mention. */
+function named(rows: UnnamedRow[]): ActivityRow[] {
+  const asked: SubjectRef[] = [];
+
+  for (const row of rows) {
+    for (const subject of row.subjects) {
+      if (!asked.some((each) => sameSubject(each, subject))) {
+        asked.push(subject);
+      }
+    }
+  }
+
+  const names = namesOf(asked);
+
+  return rows.map((row) => {
+    const labels = row.subjects.map((subject): SubjectLabel => {
+      return { ...subject, name: names[subjectKey(subject)] ?? kindWord(subject.kind) };
+    });
+
+    return { ...row, labels };
+  });
+}
+
+/**
+ * The names the app's subjects hook gives the records, by `subjectKey`. A
+ * record the hook leaves out has no entry.
+ *
+ * @server
+ */
+export function namesOf(subjects: SubjectRef[]): Record<string, string> {
+  const names: Record<string, string> = {};
+
+  for (const label of subjectLabels(subjects)) {
+    names[subjectKey(label)] = label.name;
+  }
+
+  return names;
+}
+
+/**
+ * One page of the activities that pass a filter, the latest first, each
+ * with its outcome's name, the names of its records and its day and time on
+ * the app server's clock, and how many activities pass the filter. page
+ * counts from 1.
+ *
+ * @server
+ */
+export function listActivitiesPage(filter: ActivityFilter, page: number, pageSize: number): Paged<ActivityRow> {
+  const where = activityFilter(filter);
+  const zone = serverZone();
+
+  const counted = db.query<{ total: number }>`
+    select count(*)::int as total
+    from crmActivities.activities a
+    where ${where}
+  `.firstOrThrow();
+
+  const rows = db.query<UnnamedRow>`
+    select
+      ${activityColumns()},
+      to_char(a.occurredAt at time zone ${zone}, 'YYYY-MM-DD') as occurredOn,
+      to_char(a.occurredAt at time zone ${zone}, 'HH24:MI') as occurredTime,
+      o.name as outcomeName
+    from crmActivities.activities a
+    left join crmActivities.outcomes o on o.id = a.outcomeId
+    where ${where}
+    order by
+      a.occurredAt desc,
+      a.id desc
+    limit ${pageSize}::int
+    offset ${(page - 1) * pageSize}::int
+  `.all();
+
+  return { rows: named(rows), total: counted.total };
+}
+
+/**
+ * When the latest activity about each record happened, by the record's id,
+ * for many records of one kind in one query. A record with no activity has
+ * no entry. A deals board reads it to mark the deals nobody has touched.
+ *
+ * @server
+ */
+export function latestActivityAt(kind: string, ids: string[]): Record<string, Date> {
+  const latest: Record<string, Date> = {};
+
+  if (ids.length === 0) {
+    return latest;
+  }
+
+  const first = checkedSubject({ kind, id: ids[0] });
+
+  const rows = db.query<{ subjectId: string; latestAt: Date }>`
+    select
+      s.subjectId,
+      max(a.occurredAt) as latestAt
+    from crmActivities.activitySubjects s
+    join crmActivities.activities a on a.id = s.activityId
+    where
+      s.subjectKind = ${first.kind}
+      and s.subjectId = any(${ids.map((id) => checkedId(id, "A record"))}::uuid[])
+    group by s.subjectId
+  `.all();
+
+  for (const row of rows) {
+    latest[row.subjectId] = row.latestAt;
+  }
+
+  return latest;
+}
+
+/* The instants a period of days starts and ends at on the server's clock. */
+function period(fromOn: string, toOn: string): { from: Date; to: Date } {
+  return {
+    from: dayStart(checkedDay(fromOn, "The first day")),
+    to: dayStart(addDays(checkedDay(toOn, "The last day"), 1)),
+  };
+}
+
+/**
+ * How many activities of each kind happened from one day through another,
+ * the most first. A kind with none is left out.
+ *
+ * @server
+ */
+export function countByKind(fromOn: string, toOn: string): KindCount[] {
+  const range = period(fromOn, toOn);
+
+  return db.query<KindCount>`
+    select
+      a.kind,
+      count(*)::int as count
+    from crmActivities.activities a
+    where
+      a.occurredAt >= ${range.from}
+      and a.occurredAt < ${range.to}
+    group by a.kind
+    order by
+      count(*) desc,
+      a.kind
+  `.all();
+}
+
+/**
+ * How many activities each person did from one day through another, the
+ * most first. A person with none is left out.
+ *
+ * @server
+ */
+export function countByUser(fromOn: string, toOn: string): UserCount[] {
+  const range = period(fromOn, toOn);
+
+  return db.query<UserCount>`
+    select
+      a.doneByUserId as userId,
+      count(*)::int as count
+    from crmActivities.activities a
+    where
+      a.occurredAt >= ${range.from}
+      and a.occurredAt < ${range.to}
+    group by a.doneByUserId
+    order by
+      count(*) desc,
+      a.doneByUserId
+  `.all();
+}
+
+/**
+ * How many activities happened on each day from one day through another,
+ * by the day of the app server's clock. Every day of the period has a row,
+ * and a day with none has a count of 0.
+ *
+ * @server
+ */
+export function countByDay(fromOn: string, toOn: string): DayCount[] {
+  const range = period(fromOn, toOn);
+  const zone = serverZone();
+
+  return db.query<DayCount>`
+    select
+      to_char(days.day, 'YYYY-MM-DD') as day,
+      count(a.id)::int as count
+    from generate_series(${fromOn}::date, ${toOn}::date, interval '1 day') as days (day)
+    left join crmActivities.activities a
+      on a.occurredAt >= ${range.from}
+      and a.occurredAt < ${range.to}
+      and (a.occurredAt at time zone ${zone})::date = days.day::date
+    group by days.day
+    order by days.day
+  `.all();
+}
