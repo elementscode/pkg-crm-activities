@@ -53,6 +53,12 @@ function readOutcome(id: string): Outcome {
   `.firstOrThrow("No outcome has that id.");
 }
 
+/* Where an outcome's kind stands in ActivityKind, for an order by: calls
+   before meetings. The kind is text, which by itself sorts by its letters. */
+function kindPlace(): Sql {
+  return sql`arrayPosition(${Object.values(ActivityKind)}::text[], o.kind)`;
+}
+
 /* Refuses a name another outcome of the kind has, whatever its capitals. */
 function refuseTakenName(kind: ActivityKind, name: string, exceptId: string | null): void {
   const taken = db.query<{ id: string; name: string }>`
@@ -61,7 +67,7 @@ function refuseTakenName(kind: ActivityKind, name: string, exceptId: string | nu
       o.name
     from crmActivities.outcomes o
     where
-      o.kind = ${kind}::crmActivities.activityKind
+      o.kind = ${kind}
       and lower(o.name) = lower(${name})
   `.first();
 
@@ -90,7 +96,7 @@ export function listOutcomes(): OutcomeWithUse[] {
       )::int as activityCount
     from crmActivities.outcomes o
     order by
-      o.kind,
+      ${kindPlace()},
       o.archivedAt is not null,
       o.position
   `.all();
@@ -107,7 +113,7 @@ export function offeredOutcomes(): Outcome[] {
     from crmActivities.outcomes o
     where o.archivedAt is null
     order by
-      o.kind,
+      ${kindPlace()},
       o.position
   `.all();
 }
@@ -148,12 +154,12 @@ export function recordOutcome(input: NewOutcome): Outcome {
         name,
         position
       ) values (
-        ${kind}::crmActivities.activityKind,
+        ${kind},
         ${name},
         (
           select coalesce(max(last.position), 0) + 1
           from crmActivities.outcomes last
-          where last.kind = ${kind}::crmActivities.activityKind
+          where last.kind = ${kind}
         )
       )
       returning ${outcomeColumns()}
@@ -270,7 +276,7 @@ export function moveOutcome(id: string, by: -1 | 1): OutcomeWithUse[] {
         o.position
       from crmActivities.outcomes o
       where
-        o.kind = ${stored.kind}::crmActivities.activityKind
+        o.kind = ${stored.kind}
         and o.archivedAt is null
         and case when ${before} then o.position < ${stored.position} else o.position > ${stored.position} end
       order by case when ${before} then -o.position else o.position end

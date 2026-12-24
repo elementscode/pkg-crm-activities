@@ -142,4 +142,18 @@ test("outcomes", () => {
     equal(added.kind, ActivityKind.Meeting);
     equal(added.archivedAt, null);
   });
+
+  test("both lists of outcomes have the kinds in the order of ActivityKind", () => {
+    setUp();
+
+    const order = Object.values(ActivityKind);
+
+    for (const list of [listOutcomes(), offeredOutcomes()]) {
+      const places = list.map((each) => order.indexOf(each.kind));
+      const kinds = list.map((each) => each.kind).filter((kind, at, all) => all.indexOf(kind) === at);
+
+      equal(places, [...places].sort((a, b) => a - b), "no kind comes before a kind ActivityKind has earlier");
+      equal(kinds, [ActivityKind.Call, ActivityKind.Meeting]);
+    }
+  });
 });

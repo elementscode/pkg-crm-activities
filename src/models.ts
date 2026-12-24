@@ -19,8 +19,10 @@ export enum CrmActivitiesAction {
 }
 
 /**
- * What an activity is. The values are the labels of the Postgres type
- * crmActivities.activityKind. An email is one a person sent or received and
+ * What an activity is. The values are the ones the check constraints
+ * activitiesKindCheck and outcomesKindCheck allow in the kind column of
+ * crmActivities.activities and crmActivities.outcomes, and a test compares
+ * the lists. An email is one a person sent or received and
  * logged by hand: the package sends none. A system entry is a line the
  * app's own code writes about something that happened to a record, such as
  * "Moved to Proposal by Imogen": no person logs, changes or deletes one.

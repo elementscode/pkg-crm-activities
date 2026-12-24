@@ -14,19 +14,6 @@
 
 create schema if not exists crmActivities;
 
--- call is a phone or video call. meeting is a meeting in person or online.
--- note is something a person wrote down. email is an email a person sent or
--- received and logged here: nothing in this schema sends one. system is a
--- line the app's own code wrote about something that happened to a record,
--- such as a deal moved to another stage: no person logs or changes one.
-do $$
-begin
-  create type crmActivities.activityKind as enum ('call', 'meeting', 'note', 'email', 'system');
-exception
-  when duplicate_object then null;
-end;
-$$;
-
 create or replace function crmActivities.touchUpdatedAt()
 returns trigger
 language plpgsql
@@ -43,7 +30,10 @@ create table if not exists crmActivities.outcomes (
   updatedAt timestamptz not null default now(),
 
   -- The kind of activity the outcome is a result of: a call or a meeting.
-  kind crmActivities.activityKind not null,
+  -- The list is the values of ActivityKind in src/models.ts.
+  kind text not null constraint outcomesKindCheck check (
+    kind in ('call', 'meeting', 'note', 'email', 'system')
+  ),
   name text not null,
 
   -- Where the outcome stands in the list of its kind, counted from 1.
@@ -53,7 +43,7 @@ create table if not exists crmActivities.outcomes (
   -- that have it keep it. Null is an outcome that is offered.
   archivedAt timestamptz,
 
-  -- Of the kinds of the enum, only these two have outcomes.
+  -- Of the kinds, only these two have outcomes.
   constraint outcomesKind check (kind = 'call' or kind = 'meeting'),
   constraint outcomesNameGiven check (btrim(name) <> ''),
   constraint outcomesPosition check (position >= 1),
@@ -79,7 +69,16 @@ create table if not exists crmActivities.activities (
   id uuid primary key default uuidGenerateV7(),
   createdAt timestamptz not null default now(),
   updatedAt timestamptz not null default now(),
-  kind crmActivities.activityKind not null,
+
+  -- call is a phone or video call. meeting is a meeting in person or online.
+  -- note is something a person wrote down. email is an email a person sent
+  -- or received and logged here: nothing in this schema sends one. system is
+  -- a line the app's own code wrote about something that happened to a
+  -- record, such as a deal moved to another stage: no person logs or changes
+  -- one. The list is the values of ActivityKind in src/models.ts.
+  kind text not null constraint activitiesKindCheck check (
+    kind in ('call', 'meeting', 'note', 'email', 'system')
+  ),
 
   -- When the call, the meeting or the email happened, or when the note was
   -- written.
@@ -288,7 +287,7 @@ insert into crmActivities.outcomes (
   position
 )
 select
-  starting.kind::crmActivities.activityKind,
+  starting.kind,
   starting.name,
   starting.position
 from (

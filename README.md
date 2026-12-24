@@ -306,11 +306,11 @@ The id of a user or a record has no foreign key.
 The migration adds four call outcomes and three meeting outcomes to an empty
 `outcomes` table.
 
-## Enums
+## Values
 
-| Postgres type | TypeScript enum | Values |
+| Column | TypeScript enum | Values |
 |---|---|---|
-| `crmActivities.activityKind` | `ActivityKind` | `call`, `meeting`, `note`, `email`, `system` |
+| `activities.kind`, `outcomes.kind` | `ActivityKind` | `call`, `meeting`, `note`, `email`, `system` |
 
 ## Tests
 

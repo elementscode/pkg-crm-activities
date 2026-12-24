@@ -118,7 +118,7 @@ export function refuseSystem(entry: { kind: ActivityKind }): void {
 
 /* The clause that keeps what people logged and leaves the system entries out. */
 function loggedByPeople(): Sql {
-  return sql`a.kind <> ${ActivityKind.System}::crmActivities.activityKind`;
+  return sql`a.kind <> ${ActivityKind.System}`;
 }
 
 /* When an activity happened: an instant that is not after now. */
@@ -259,7 +259,7 @@ export function recordActivity(input: NewActivity, pinned?: PinnedSubject): Acti
         durationMinutes,
         outcomeId
       ) values (
-        ${kind}::crmActivities.activityKind,
+        ${kind},
         ${checkedOccurredAt(input.occurredAt)},
         ${loggedByUserId},
         ${checkedId(input.doneByUserId ?? loggedByUserId, "The person who did the activity")},
@@ -316,7 +316,7 @@ export function changeActivity(id: string, changes: ActivityChanges, pinned?: Pi
     db.query`
       update crmActivities.activities a
       set
-        kind = ${kind}::crmActivities.activityKind,
+        kind = ${kind},
         occurredAt = ${changes.occurredAt === undefined ? stored.occurredAt : checkedOccurredAt(changes.occurredAt)},
         doneByUserId = ${checkedId(changes.doneByUserId ?? stored.doneByUserId, "The person who did the activity")},
         subject = ${required(changes.subject ?? stored.subject, "A subject")},
@@ -513,7 +513,7 @@ function activityFilter(filter: ActivityFilter): Sql {
   const words = searchQuery(filter.search);
 
   if (filter.kind !== undefined) {
-    filters.push(sql`a.kind = ${checkedKind(filter.kind)}::crmActivities.activityKind`);
+    filters.push(sql`a.kind = ${checkedKind(filter.kind)}`);
   } else {
     filters.push(loggedByPeople());
   }
@@ -698,7 +698,7 @@ export function countByKind(fromOn: string, toOn: string): KindCount[] {
     group by a.kind
     order by
       count(*) desc,
-      a.kind
+      arrayPosition(${Object.values(ActivityKind)}::text[], a.kind)
   `.all();
 }
 

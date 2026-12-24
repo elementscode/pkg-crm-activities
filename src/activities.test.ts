@@ -399,4 +399,26 @@ test("activities", () => {
 
     equal(countByKind(day, day), [{ kind: ActivityKind.Note, count: 2 }]);
   });
+
+  test("kinds with the same count are in the order of ActivityKind", () => {
+    setUp();
+
+    const day = "2021-04-06";
+    const company = record();
+    const logged = Object.values(ActivityKind).filter((kind) => kind !== ActivityKind.System);
+
+    // Written in the reverse order, so the order of the rows is not the answer.
+    for (const kind of [...logged].reverse()) {
+      recordActivity({
+        kind,
+        occurredAt: new Date(`${day}T10:00:00`),
+        loggedByUserId: ADA.id,
+        subject: `A ${kind}`,
+        subjects: [company],
+      });
+    }
+
+    equal(countByKind(day, day).map((row) => row.kind), logged);
+    equal(logged, [ActivityKind.Call, ActivityKind.Meeting, ActivityKind.Note, ActivityKind.Email]);
+  });
 });
