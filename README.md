@@ -1,0 +1,315 @@
+# @elements/crm-activities
+
+A record of what a sales team did with a company, a person or a deal. An
+activity is a call, a meeting, a note, or an email that a person sent or
+received and logged by hand. The package gives an app a live timeline
+template for any record the app has, a page that lists what the team logged,
+and a page that manages the outcomes of calls and meetings.
+
+A record is a row of the app or of another package. This package stores the
+record's kind, a word the app chooses such as `company`, and the record's id.
+It imports no other package, so a timeline can be put on any record.
+
+## Integration
+
+### Install
+
+```bash Terminal
+elements install @elements/crm-activities
+```
+
+### Config Keys
+
+The package reads no key of `config.jsoc`.
+
+### Setup
+
+```ts setup/packages.ts
+import * as crmActivities from "@elements/crm-activities";
+
+crmActivities.configure({
+  authorize: () => true,
+  currentUserId: () => "3f2b8c1e-6a4d-4e9b-8c7a-5d1e2f3a4b6c",
+});
+```
+
+These two hooks make the timeline and both pages work in an app with no
+users. Each id is a UUID.
+
+### Routes
+
+```ts index.ts
+import activities from "#app/pages/activities";
+import company from "#app/pages/company";
+
+app.route("/activities", activities);
+app.route("/companies/:id", company);
+```
+
+The timeline goes on a page of the app. The route calls `loadTimeline` with
+the record, and the template draws `<ActivityTimeline>`:
+
+```ts app/pages/company/index.ts
+import { Request, Response } from "@elements/app";
+import { loadTimeline } from "@elements/crm-activities";
+import html from "./template";
+
+export default function route(req: Request, res: Response) {
+  return new html({
+    timeline: loadTimeline({ kind: "company", id: req.params.id }),
+  });
+}
+```
+
+```ehtml app/pages/company/template.ehtml
+import "#app/shared/styles/page.css";
+import type { TimelineData } from "@elements/crm-activities/models";
+import { ActivityTimeline } from "@elements/crm-activities/templates/activity-timeline";
+
+<html lang="en" (timeline: TimelineData)>
+  <head>
+    <title>Company</title>
+  </head>
+  <body>
+    <main class="page-shell">
+      <ActivityTimeline
+        data={timeline}
+        links={{ subject: (kind, id) => (kind === "company" ? `/companies/${id}` : null) }}
+      />
+    </main>
+  </body>
+</html>
+```
+
+`links.subject` returns the address of a record's page, or `null` for a
+record the app has no page for. A package page has the same two files, with
+the folder's name in the two import paths, the tag and the data type:
+
+```ts app/pages/activities/index.ts
+import { Request, Response } from "@elements/app";
+import load from "@elements/crm-activities/pages/activities";
+import html from "./template";
+
+export default function route(req: Request, res: Response) {
+  return new html({ data: load(req, res) });
+}
+```
+
+```ehtml app/pages/activities/template.ehtml
+import "#app/shared/styles/page.css";
+import type { ActivitiesData } from "@elements/crm-activities/pages/activities";
+import { Activities } from "@elements/crm-activities/pages/activities/template";
+
+<html lang="en" (data: ActivitiesData)>
+  <head>
+    <title>{data.title}</title>
+  </head>
+  <body>
+    <main class="page-shell">
+      <Activities {data} links={{ subject: (kind, id) => `/${kind}/${id}` }} />
+    </main>
+  </body>
+</html>
+```
+
+| Folder | Route | Template | Required `links` |
+|---|---|---|---|
+| `activities` | `/activities` | `<Activities>` | `subject: (kind, id) => string \| null` |
+| `outcomes` | `/outcomes` | `<Outcomes>` | none: the template takes `data` alone |
+
+### Menu
+
+| Path | Label | Icon |
+|---|---|---|
+| `/activities` | Activities | `list` |
+| `/outcomes` | Outcomes | `settings` |
+
+### Hooks
+
+An app with sessions passes the five hooks. This `authorize` lets a rep
+change the entries the rep logged and a manager change every entry:
+
+```ts setup/packages.ts
+import { AuthError, db, session } from "@elements/app";
+import * as crmActivities from "@elements/crm-activities";
+import { CrmActivitiesAction } from "@elements/crm-activities/models";
+import type { CrmActivitiesRequest } from "@elements/crm-activities/models";
+import { MANAGER_ID, USERS, labelsOf } from "#app/shared/records";
+
+function authorize(action: CrmActivitiesAction, about: CrmActivitiesRequest): boolean {
+  if (!session.isLoggedIn()) {
+    throw new AuthError();
+  }
+
+  if (session.userId() === MANAGER_ID) {
+    return true;
+  }
+
+  if (action === CrmActivitiesAction.Change) {
+    return about.activity?.loggedByUserId === session.userId();
+  }
+
+  return action === CrmActivitiesAction.Read || action === CrmActivitiesAction.Log;
+}
+
+crmActivities.configure({
+  authorize,
+  currentUserId: () => (session.isLoggedIn() ? session.userId() : null),
+  users: () => USERS,
+  subjects: labelsOf,
+  createFollowUp: (followUp) => {
+    db.query`
+      insert into followUps (
+        title,
+        dueOn,
+        userId,
+        activityId
+      ) values (
+        ${followUp.title},
+        ${followUp.dueOn}::date,
+        ${followUp.userId},
+        ${followUp.activity.id}
+      )
+    `;
+  },
+});
+```
+
+`USERS` is the app's `{ id, name }[]`, and `labelsOf` returns
+`{ kind, id, name }` for each record it is given. `createFollowUp` writes the
+next step a person added while logging. An app with `@elements/work-tasks`
+calls that package's `recordTask` in the hook. With no `createFollowUp` the
+log form has no next step fields.
+
+## Scope
+
+The package does not send email, read a mailbox, sync a calendar, record or
+place calls, or own tasks. An activity of the kind `email` is a line a person
+wrote about an email, and no message is sent or fetched. A next step is given
+to the app's `createFollowUp` hook and is not stored here. The package has no
+threads, mentions or list of the people who have a record open: an activity
+is one logged event.
+
+## Templates
+
+`@elements/crm-activities/templates/activity-timeline` exports
+`<ActivityTimeline>`:
+
+| Attribute | Type | What it is |
+|---|---|---|
+| `data` | `TimelineData` | What `loadTimeline(subject)` returned. |
+| `links` | `ActivityTimelineLinks` | `{ subject: (kind, id) => string \| null }`. Required. |
+| `related` | `SubjectLabel[]` | Other records an activity logged on this page can also be about, such as a person's company and deals. The log form offers each as a checkbox. Default none. |
+| `title` | `string` | The heading. Default `"Activity"`, and `""` draws none. |
+
+The timeline shows the record's activities, the latest first, under a
+heading for each day. A body longer than 280 characters or three lines is
+folded to three lines with a Show more button. "Show earlier" loads the 25
+activities before the ones shown. The log form adds an entry with no page
+load. Edit opens a dialog, and Delete asks first. Days and times are the app
+server's clock.
+
+`templates/activity-entry` exports `<ActivityEntry>`, the one row both the
+timeline and the activities page draw.
+
+## Live Updates
+
+The timeline's rows are a LiveTable view of the record
+(`elements man livetable`). An entry a person logs is drawn in that person's
+browser before the server answers, and removed again if the server refuses
+it. Every other browser with the record's timeline open receives the new,
+changed or deleted entry over its WebSocket, on every app server, with no
+polling. In a test with two browsers on one machine the entry appeared in the
+second browser 23 to 53 milliseconds after the click in the first.
+
+When a reader has scrolled past the start of the list, a new entry from
+another person is not drawn. A "1 new activity" button appears at the top of
+the list, and pressing it draws the waiting entries.
+
+A browser receives the rows of one record only, and only after `authorize`
+returned true for `Read` with that record. Each write from a browser runs
+`authorize` again on the server. Triggers in the migration notify the
+timelines for a write from any code, so `recordActivity` in a job and SQL
+typed by hand update open timelines too.
+
+## Exports
+
+Each function is exported from `@elements/crm-activities`. A day is a string
+such as `"2026-12-21"`, and an id is a UUID. A function marked `@rpc` calls
+`authorize`. The others call no hook.
+
+| Function | What it does |
+|---|---|
+| `loadTimeline(subject: SubjectRef): TimelineData` | Opens the live view of a record's activities. Calls `authorize` with `Read` and the record. |
+| `timelineDetails(subject, rowIds): TimelineDetails` | `@rpc`. The names and the edit permission for rows a timeline received after it loaded. |
+| `logActivity(input): Activity` | `@rpc`. Logs as the current user: `{ kind, subject, subjects: [{ kind, id }] }` with the optional `occurredAt`, `doneByUserId`, `body`, `durationMinutes` and `outcomeId`. |
+| `updateActivity(id, changes: ActivityChanges): Activity` | `@rpc`. Changes any of the fields above. A field left out keeps its value. |
+| `deleteActivity(id): void` | `@rpc`. Deletes the activity from every record it is about. |
+| `recordActivity(input: NewActivity)`, `changeActivity(id, changes)`, `removeActivity(id)` | The same three writes with no access check, for a seed, an import or a job. `recordActivity` takes `loggedByUserId`. |
+| `findActivity(id): Activity` | One activity, or a `NotFoundError`. |
+| `listActivitiesPage(filter, page, pageSize)` | `{ rows, total }`, the latest first. The filter is any of `{ kind, doneByUserId, fromOn, toOn, search, subject }`. |
+| `latestActivityAt(kind, ids): Record<string, Date>` | When the latest activity about each record happened, for many ids in one query. A record with no activity has no entry. |
+| `countByKind(fromOn, toOn)`, `countByUser(fromOn, toOn)`, `countByDay(fromOn, toOn)` | `{ kind, count }[]`, `{ userId, count }[]` and `{ day, count }[]` for a period. `countByDay` has a row for every day. |
+| `forgetSubject(subject): number` | Takes a deleted record off every activity, deletes the activities about that record alone and returns how many. |
+| `listOutcomes()`, `offeredOutcomes()`, `recordOutcome(input)` | Every outcome with its `activityCount`, the outcomes a person picks from, and a write with no access check. |
+| `saveOutcome`, `removeOutcome`, `restoreOutcome`, `moveOutcome` | `@rpc`. The writes of the outcomes page. Each returns every outcome. |
+
+`@elements/crm-activities/models` exports the types, the enums and functions
+that also run in the browser, `kindName`, `formatDuration`, `formatTime` and
+`formatDayHeading` among them.
+
+## Hooks
+
+The package awaits each hook. `authorize` is required, and `currentUserId`
+is required to log from a page.
+
+| Hook | Type | What the app supplies |
+|---|---|---|
+| `authorize` | `(action: CrmActivitiesAction, about: CrmActivitiesRequest) => boolean \| Promise<boolean>` | `true` to allow the action. Any other answer, and no hook, is a `ForbiddenError`. An error the hook throws is thrown on unchanged. `about.subject` is the record for `Read` and `Log`. `about.activity` is `{ loggedByUserId, doneByUserId }` for `Change`. |
+| `currentUserId` | `() => string \| null \| Promise<string \| null>` | The signed-in person's id, who is logging. |
+| `users` | `() => UserOption[] \| Promise<UserOption[]>` | The team as `{ id, name }`, for names, the "Done by" choice and the person filter. |
+| `subjects` | `(subjects: SubjectRef[]) => SubjectLabel[] \| Promise<SubjectLabel[]>` | The name of each record, called once for a page. A record left out is shown as its kind. |
+| `createFollowUp` | `(followUp: FollowUpRequest) => unknown` | Creates the next step: `{ title, dueOn, userId, activity }`. It runs in the `db.tx()` that writes the activity, so a throw undoes the activity. |
+
+## Pages
+
+`activities` reads the queries `q` (words of the subject or the body),
+`kind`, `person` (a user id), `period` (`today`, `7`, `30`, `month` or
+`year`) and `page`. It lists 50 activities a page. `outcomes` lists the call
+outcomes and the meeting outcomes in the order a person picks from, with a
+form that adds or renames one. Removing an outcome that activities have
+keeps the outcome on those activities and stops offering it.
+
+## Permissions
+
+| `CrmActivitiesAction` | Functions it guards |
+|---|---|
+| `Read` | `loadTimeline` and `timelineDetails`, for one record. |
+| `ReadAll` | The `load` of the activities page. |
+| `Log` | `logActivity` and a timeline's log form, for each record. |
+| `Change` | `updateActivity`, `deleteActivity` and a timeline's Edit and Delete, for one activity. |
+| `ManageOutcomes` | The `load` of the outcomes page and its four writes. |
+
+## Tables
+
+Schema `crmActivities`. Every table has `id`, `createdAt` and `updatedAt`.
+The id of a user or a record has no foreign key.
+
+| Table | Columns |
+|---|---|
+| `activities` | `kind`, `occurredAt`, `loggedByUserId`, `doneByUserId`, `subject`, `body` (plain text or null), `durationMinutes` (1 to 1440, a call or a meeting only), `outcomeId` (an outcome of the same kind, a call or a meeting only), `search` (computed by Postgres from the subject and the body). |
+| `activitySubjects` | `activityId`, `subjectKind` (one lowercase word), `subjectId`. An activity names a record once and names at least one record. |
+| `outcomes` | `kind` (`call` or `meeting`), `name` (unique per kind without regard to case), `position` (unique per kind), `archivedAt` (set when it is no longer offered). An outcome an activity has cannot be deleted. |
+
+The migration adds four call outcomes and three meeting outcomes to an empty
+`outcomes` table.
+
+## Enums
+
+| Postgres type | TypeScript enum | Values |
+|---|---|---|
+| `crmActivities.activityKind` | `ActivityKind` | `call`, `meeting`, `note`, `email` |
+
+## Tests
+
+`elements test` runs the package's tests.

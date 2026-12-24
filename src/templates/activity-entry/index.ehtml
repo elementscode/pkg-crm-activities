@@ -14,9 +14,15 @@ import {
 } from "../../models";
 
 /* The quiet line under the subject: the kind, who did it, how long it took
-   and how it went. A person who logged it for someone else is named too. */
+   and how it went. A person who logged it for someone else is named too.
+   A person the app's users hook does not name is left out. */
 function facts(entry: ActivityFacts, users: UserOption[]): string {
-  const parts = [kindName(entry.kind), userName(users, entry.doneByUserId)];
+  const parts = [kindName(entry.kind)];
+  const logger = userName(users, entry.loggedByUserId);
+
+  if (userName(users, entry.doneByUserId) !== null) {
+    parts.push(userName(users, entry.doneByUserId) ?? "");
+  }
 
   if (entry.durationMinutes !== null) {
     parts.push(formatDuration(entry.durationMinutes));
@@ -26,8 +32,8 @@ function facts(entry: ActivityFacts, users: UserOption[]): string {
     parts.push(entry.outcomeName);
   }
 
-  if (entry.loggedByUserId !== entry.doneByUserId) {
-    parts.push(`Logged by ${userName(users, entry.loggedByUserId)}`);
+  if (entry.loggedByUserId !== entry.doneByUserId && logger !== null) {
+    parts.push(`Logged by ${logger}`);
   }
 
   return parts.join(" · ");

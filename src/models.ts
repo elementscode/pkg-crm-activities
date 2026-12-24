@@ -381,11 +381,11 @@ export function kindWord(kind: string): string {
   return kind.charAt(0).toUpperCase() + kind.slice(1);
 }
 
-/** A person's name, or the start of the id when the app's users hook does not name them. */
-export function userName(users: UserOption[], userId: string): string {
+/** A person's name, or null when the app's users hook does not name them. */
+export function userName(users: UserOption[], userId: string): string | null {
   const user = users.find((each) => each.id === userId);
 
-  return user ? user.name : userId.slice(0, 8);
+  return user ? user.name : null;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;

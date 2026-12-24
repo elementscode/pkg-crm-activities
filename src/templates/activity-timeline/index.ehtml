@@ -440,12 +440,7 @@ function problemOf(draft: Draft, canFollowUp: boolean): string {
 /* The records a form names besides the timeline's own: the related ones a
    person checked, and for an entry being changed the ones it already had
    that the form does not offer. */
-function subjectsOf(
-  draft: Draft,
-  data: TimelineData,
-  related: SubjectLabel[],
-  had: SubjectRef[],
-): SubjectRef[] {
+function subjectsOf(draft: Draft, data: TimelineData, had: SubjectRef[]): SubjectRef[] {
   const kept = had.filter((subject) => {
     return !sameSubject(subject, data.subject)
       && !draft.also.some((choice) => sameSubject(choice.subject, subject));
@@ -555,7 +550,7 @@ function onLog(
       activityId: "",
       occurredAt: new Date(),
       loggedByUserId: data.currentUserId ?? "",
-      subjects: subjectsOf(draft, data, related, []),
+      subjects: subjectsOf(draft, data, []),
       followUp,
     });
 
@@ -680,7 +675,7 @@ function onSaveEdit(data: TimelineData, edit: EditState, related: SubjectLabel[]
     data.entries.update({
       ...row,
       ...fieldsOf(edit.draft, data, edit.draft.when),
-      subjects: subjectsOf(edit.draft, data, related, row.subjects),
+      subjects: subjectsOf(edit.draft, data, row.subjects),
       followUp: null,
     });
 

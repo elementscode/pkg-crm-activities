@@ -1,4 +1,4 @@
-import { LiveTable, NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
+import { LiveTable, Sql, ValidationError, db, sql } from "@elements/app";
 import { PinnedSubject, changeActivity, namesOf, recordActivity, removeActivity, serverZone } from "./activities";
 import { checkedId, checkedSubject, checkedDay, required } from "./checks";
 import {
