@@ -57,7 +57,7 @@ crmActivities.configure({
 
 These two hooks make the timeline and both pages work, and this call takes
 both from `@elements/auth`. Every page and function is for a signed-in user:
-with nobody signed in the package refuses with a `ForbiddenError` before it
+with nobody signed in the package throws an `AuthError` before it
 asks `authorize`. Each id is a UUID.
 
 ### Routes
@@ -295,7 +295,7 @@ The package awaits each hook. `authorize` and `currentUserId` are required.
 | Hook | Type | What the app supplies |
 |---|---|---|
 | `authorize` | `(action: CrmActivitiesAction, about: CrmActivitiesRequest) => boolean \| Promise<boolean>` | `true` to allow the action. Any other answer, and no hook, is a `ForbiddenError`. An error the hook throws is thrown on unchanged. `about.subject` is the record for `Read` and `Log`. `about.activity` is `{ loggedByUserId, doneByUserId }` for `Change`. |
-| `currentUserId` | `() => string \| null \| Promise<string \| null>` | The signed-in person's id, who is logging. `null` is nobody, and every page and function then throws a `ForbiddenError`. |
+| `currentUserId` | `() => string \| null \| Promise<string \| null>` | The signed-in person's id, who is logging. `null` is nobody, and every page and function then throws an `AuthError`. |
 | `users` | `() => UserOption[] \| Promise<UserOption[]>` | The team as `{ id, name }`, for names, the "Done by" choice and the person filter. |
 | `subjects` | `(subjects: SubjectRef[]) => SubjectLabel[] \| Promise<SubjectLabel[]>` | The name of each record, called once for a page. A record left out is shown as its kind. |
 | `createFollowUp` | `(followUp: FollowUpRequest) => unknown` | Creates the next step: `{ title, dueOn, userId, activity }`. It runs in the `db.tx()` that writes the activity, so a throw undoes the activity. |

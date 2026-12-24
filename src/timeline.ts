@@ -19,6 +19,7 @@ import {
   canFollowUp,
   createFollowUp,
   currentUser,
+  requireUser,
   userOptions,
 } from "./configure";
 import {
@@ -184,6 +185,8 @@ function logEntry(item: Partial<TimelineEntry>): TimelineEntry {
 /* Saves the changes a timeline's edit form sent. The time changes only
    when the form shows another minute than the stored one. */
 function changeEntry(item: TimelineEntry): TimelineEntry {
+  requireUser();
+
   const subject = subjectOf(item);
   const stored = readEntry(item.id, subject);
 
@@ -214,6 +217,8 @@ function changeEntry(item: TimelineEntry): TimelineEntry {
 
 /* Deletes the activity of a row, from every timeline it is on. */
 function deleteEntry(item: TimelineEntry): void {
+  requireUser();
+
   const stored = readEntry(item.id, subjectOf(item));
 
   authorize(CrmActivitiesAction.Change, { activity: peopleOf(stored) });

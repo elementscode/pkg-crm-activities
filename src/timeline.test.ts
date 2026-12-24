@@ -1,4 +1,4 @@
-import { ForbiddenError, NotFoundError, ValidationError, test, assert, equal, throws, db, uuidv7 } from "@elements/app";
+import { AuthError, ForbiddenError, NotFoundError, ValidationError, test, assert, equal, throws, db, uuidv7 } from "@elements/app";
 import { findActivity, listActivitiesPage, recordActivity, updateActivity } from "./activities";
 import { TIMELINE_PAGE_SIZE } from "./configure";
 import {
@@ -203,8 +203,8 @@ test("timeline", () => {
 
     setUp({ currentUserId: () => null });
 
-    assert(throws(() => loadTimeline(person)) instanceof ForbiddenError, "nobody signed in reads no timeline");
-    assert(throws(() => open.insert(typed())) instanceof ForbiddenError, "nobody signed in logs nothing");
+    assert(throws(() => loadTimeline(person)) instanceof AuthError, "nobody signed in reads no timeline");
+    assert(throws(() => open.insert(typed())) instanceof AuthError, "nobody signed in logs nothing");
   });
 
   test("a next step is given to the app's hook with the activity, in plain values", () => {

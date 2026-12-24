@@ -1,4 +1,4 @@
-import { ForbiddenError, test, assert, equal, throws, db, uuidv7 } from "@elements/app";
+import { AuthError, ForbiddenError, test, assert, equal, throws, db, uuidv7 } from "@elements/app";
 import { readFileSync, readdirSync } from "#fs";
 import { deleteActivity, findActivity, logActivity, recordActivity, updateActivity } from "./activities";
 import { allowed, configure } from "./configure";
@@ -136,14 +136,14 @@ async function refusesOnly(refused: CrmActivitiesAction): Promise<void> {
 }
 
 /* Checks that every function of every action refuses, and writes nothing. */
-function allRefuse(made: Rows): void {
+function allRefuse(made: Rows, kind: typeof ForbiddenError | typeof AuthError = ForbiddenError): void {
   const before = counts();
 
   for (const action of ACTIONS) {
     for (const [name, call] of Object.entries(guarded(made)[action])) {
       const err = throws(call);
 
-      assert(err instanceof ForbiddenError, `${name} threw ${err}`);
+      assert(err instanceof kind, `${name} threw ${err}`);
     }
   }
 
@@ -204,8 +204,14 @@ test("authorize", () => {
       },
     });
 
-    allRefuse(made);
-    equal(allowed(CrmActivitiesAction.Read), false);
+    // Nobody is refused with the error of a missing sign-in, a 401.
+    allRefuse(made, AuthError);
+    assert(throws(() => allowed(CrmActivitiesAction.Read)) instanceof AuthError);
+
+    // An id no activity has is refused like one an activity has.
+    assert(throws(() => updateActivity(uuidv7(), { subject: "x" })) instanceof AuthError, "updateActivity of no activity");
+    assert(throws(() => deleteActivity(uuidv7())) instanceof AuthError, "deleteActivity of no activity");
+    assert(throws(() => made.view.update({ ...made.view.toArray()[0], id: uuidv7() })) instanceof AuthError, "a row no timeline has");
     equal(asked, 0, "the hook is not asked about nobody");
     equal(counts(), before);
 
@@ -213,11 +219,11 @@ test("authorize", () => {
 
     for (const answer of answers) {
       configure({ currentUserId: (() => answer) as never, authorize: () => true });
-      assert(throws(() => loadTimeline(made.company)) instanceof ForbiddenError, `${String(answer)} is nobody`);
+      assert(throws(() => loadTimeline(made.company)) instanceof AuthError, `${String(answer)} is nobody`);
     }
 
     configure({ authorize: () => true });
-    allRefuse(made);
+    allRefuse(made, AuthError);
   });
 
   test("a hook that refuses Read refuses the timeline and its details and nothing else", async () => {

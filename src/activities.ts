@@ -1,6 +1,6 @@
 import { ForbiddenError, NotFoundError, Sql, ValidationError, db, sql, uuidv7 } from "@elements/app";
 import { checkedDay, checkedId, checkedSubject, checkedSubjects, isId, required, typed } from "./checks";
-import { authorize, currentUser, subjectLabels, userOptions } from "./configure";
+import { authorize, currentUser, requireUser, subjectLabels, userOptions } from "./configure";
 import {
   Activity,
   ActivityChanges,
@@ -505,6 +505,8 @@ export function authorizeAdded(stored: SubjectRef[], subjects: SubjectRef[] | un
  * @rpc
  */
 export function updateActivity(id: string, changes: ActivityChanges): Activity {
+  requireUser();
+
   const stored = findActivity(id);
 
   authorize(CrmActivitiesAction.Change, {
@@ -524,6 +526,8 @@ export function updateActivity(id: string, changes: ActivityChanges): Activity {
  * @rpc
  */
 export function deleteActivity(id: string): void {
+  requireUser();
+
   const stored = findActivity(id);
 
   authorize(CrmActivitiesAction.Change, {

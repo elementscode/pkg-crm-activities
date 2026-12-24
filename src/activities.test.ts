@@ -1,4 +1,4 @@
-import { ForbiddenError, NotFoundError, ValidationError, test, assert, equal, throws, db } from "@elements/app";
+import { AuthError, NotFoundError, ValidationError, test, assert, equal, throws, db } from "@elements/app";
 import {
   changeActivity,
   countByDay,
@@ -216,7 +216,7 @@ test("activities", () => {
     setUp({ currentUserId: () => null });
 
     assert(
-      throws(() => logActivity({ kind: ActivityKind.Note, subject: "x", subjects: [company] })) instanceof ForbiddenError,
+      throws(() => logActivity({ kind: ActivityKind.Note, subject: "x", subjects: [company] })) instanceof AuthError,
       "nobody signed in",
     );
   });
