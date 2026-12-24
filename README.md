@@ -7,8 +7,10 @@ template for any record the app has, a page that lists what the team logged,
 and a page that manages the outcomes of calls and meetings.
 
 A record is a row of the app or of another package. This package stores the
-record's kind, a word the app chooses such as `company`, and the record's id.
-It imports no other package, so a timeline can be put on any record.
+record's kind, a word the app chooses such as `company`, and the record's id,
+so a timeline can be put on any record.
+
+Its page: https://elements.dev/packages/@elements/crm-activities
 
 ## Integration
 
@@ -20,7 +22,7 @@ elements install @elements/crm-activities
 
 ### Config Keys
 
-The package reads no key of `config.jsoc`.
+None.
 
 ### Setup
 
@@ -178,17 +180,16 @@ crmActivities.configure({
 `USERS` is the app's `{ id, name }[]`, and `labelsOf` returns
 `{ kind, id, name }` for each record it is given. `createFollowUp` writes the
 next step a person added while logging. An app with `@elements/work-tasks`
-calls that package's `recordTask` in the hook. With no `createFollowUp` the
-log form has no next step fields.
+calls that package's `recordTask` in the hook. Passing `createFollowUp`
+adds the next step fields to the log form.
 
-## Scope
+## Related Packages
 
-The package does not send email, read a mailbox, sync a calendar, record or
-place calls, or own tasks. An activity of the kind `email` is a line a person
-wrote about an email, and no message is sent or fetched. A next step is given
-to the app's `createFollowUp` hook and is not stored here. The package has no
-threads, mentions or list of the people who have a record open: an activity
-is one logged event.
+Calls, meetings, notes and emails are logged by hand: an activity is one
+logged event, and an activity of the kind `email` is a line a person wrote
+about an email. `@elements/email` sends mail. A next step goes to the app's
+`createFollowUp` hook, and `@elements/work-tasks` keeps it as a task.
+`@elements/work-chat` has the conversation on a record, with mentions.
 
 ## Templates
 
