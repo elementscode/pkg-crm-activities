@@ -3,6 +3,9 @@
   description: "Log a sales team's calls, meetings, notes and emails on a company, a person or a deal. Each activity appears at once for everyone viewing that record.",
   keywords: ["crm", "activity log", "call log", "meeting notes", "sales activity", "contact history", "timeline", "follow up", "last contacted"],
   version: "0.1.0",
+  engines: {
+    elements: ">=0.39.0-0",
+  },
 
   package: {
     peerDependencies: {
