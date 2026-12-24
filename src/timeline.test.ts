@@ -15,7 +15,7 @@ import {
   subjectKey,
 } from "./models";
 import { offeredOutcomes } from "./outcomes";
-import { loadTimeline, timelineDetails } from "./timeline";
+import { loadTimeline, timelineDetails, timelineEntries } from "./timeline";
 import { ADA, BEN, nameOf, note, record, setUp } from "./test-data";
 
 /* What a timeline's log form sends: a row with the id the browser made and
@@ -122,7 +122,9 @@ test("timeline", () => {
     equal(row.body, "Two lines.\nOf text.");
     equal(row.durationMinutes, 40);
     equal(row.outcomeName, outcome.name);
-    equal(row.subjects.map((each) => each.kind).sort(), ["deal", "person"]);
+    equal(row.subjects, [person], "a row names the timeline's own record alone");
+    equal(row.otherSubjects, 1);
+    equal(data.details.about[row.id], [deal], "the other record comes with the details");
     equal(data.details.names[subjectKey(deal)], nameOf(deal));
     equal(data.details.changeable[peopleKey(row)], true);
 
@@ -445,10 +447,45 @@ test("timeline", () => {
     equal(asked.filter((id) => id === secret.id).length, 1, "two rows name it and the hook is asked once");
     equal(asked.filter((id) => id === deal.id).length, 1);
 
-    const later = timelineDetails(mine, data.entries.toArray().map((row) => row.id));
+    const rows = data.entries.toArray();
+    const later = timelineDetails(mine, rows.map((row) => row.id));
 
     equal(later.names[subjectKey(deal)], nameOf(deal));
     equal(later.names[subjectKey(secret)], undefined, "timelineDetails is the same");
+
+    // Nothing the browser is given says which record it is: not the page's
+    // data, not the rows the live view sends, not what a write answers.
+    const both = rows.find((row) => row.otherSubjects === 2)!;
+    const second = rows.find((row) => row.otherSubjects === 1)!;
+
+    equal(data.details.about[both.id].map((each) => each.id).sort(), [deal.id, null].sort(), "one by its id, one with none");
+
+    equal(data.details.about[second.id], [{ kind: "deal", id: null }], "its kind and nothing else");
+    equal(later.about[second.id], [{ kind: "deal", id: null }]);
+
+    const live = db.query(timelineEntries.config.select!({ subjectKind: mine.kind, subjectId: mine.id })).all();
+    const changed = data.entries.update({ ...second, subject: "Renamed", subjects: [mine] });
+    const added = data.entries.insert({ ...typed(), subject: "Added" });
+
+    const sent = JSON.stringify([
+      data.subject,
+      rows,
+      data.details,
+      later,
+      live,
+      changed,
+      added,
+      loadTimeline(mine).entries.toArray(),
+      loadTimeline(mine).details,
+    ]);
+
+    assert(sent.includes(deal.id), "the record the person may read is there");
+    assert(!sent.includes(secret.id), "the id of the record the person may not read is nowhere in what is sent");
+    assert(!sent.includes(nameOf(secret)), "and neither is its name");
+
+    // The person's change keeps the record they could not see.
+    equal(findActivity(second.activityId).subjects.some((each) => each.id === secret.id), true);
+    equal(findActivity(second.activityId).subject, "Renamed");
   });
 
   test("timelineDetails names the records of the rows asked for and leaves out rows of other timelines", () => {
@@ -469,7 +506,7 @@ test("timeline", () => {
     equal(details.names[subjectKey(deal)], nameOf(deal));
     equal(details.names[subjectKey(elsewhere)], undefined);
     equal(details.changeable, { [peopleKey(mine)]: false });
-    equal(timelineDetails(person, []), { names: {}, changeable: {} });
+    equal(timelineDetails(person, []), { names: {}, changeable: {}, about: {} });
   });
 
   test("an entry that names a record the person cannot log on is refused, and neither record gets it", () => {
@@ -562,7 +599,7 @@ test("timeline", () => {
 
     assert(throws(() => loadTimeline(theirs)) instanceof ForbiddenError, "the timeline");
     assert(throws(() => timelineDetails(theirs, [row.id])) instanceof ForbiddenError, "its details");
-    equal(timelineDetails(mine, [row.id]), { names: {}, changeable: {} });
+    equal(timelineDetails(mine, [row.id]), { names: {}, changeable: {}, about: {} });
     equal(loadTimeline(mine).entries.toArray(), []);
   });
 });

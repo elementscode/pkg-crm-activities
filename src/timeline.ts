@@ -23,6 +23,7 @@ import {
   userOptions,
 } from "./configure";
 import {
+  AboutRef,
   ActivityChanges,
   ActivityPeople,
   CrmActivitiesAction,
@@ -36,6 +37,7 @@ import {
   localStamp,
   peopleKey,
   sameSubject,
+  subjectKey,
 } from "./models";
 import { offeredOutcomes } from "./outcomes";
 
@@ -46,9 +48,16 @@ const NOW_WINDOW = 90 * 1000;
 
 /* The rows of a timeline that pass a where clause: one for each record an
    activity is about, with the activity, the name of its outcome, and its
-   day and time on the app server's clock. */
-function entrySelect(where: Sql): Sql {
+   day and time on the app server's clock.
+
+   A live view sends every reader of a timeline the same row, whoever they
+   are, so the row a browser receives names the timeline's own record and no
+   other: `subjects` is that one record, and `otherSubjects` says how many
+   more there are. With `stored` the row names every record, for the server's
+   own checks, and it is never sent. */
+function entrySelect(where: Sql, stored: boolean = false): Sql {
   const zone = serverZone();
+  const named = stored ? sql`true` : sql`about.id = s.id`;
 
   return sql`
     select
@@ -73,8 +82,15 @@ function entrySelect(where: Sql): Sql {
           order by about.subjectKind, about.subjectId
         )
         from crmActivities.activitySubjects about
+        where
+          about.activityId = a.id
+          and ${named}
+      ) as subjects,
+      (
+        select count(*) - 1
+        from crmActivities.activitySubjects about
         where about.activityId = a.id
-      ) as subjects
+      )::int as otherSubjects
     from crmActivities.activitySubjects s
     join crmActivities.activities a on a.id = s.activityId
     left join crmActivities.outcomes o on o.id = a.outcomeId
@@ -92,12 +108,51 @@ function subjectOf(item: Partial<TimelineEntry>): SubjectRef {
   return checkedSubject({ kind: item.subjectKind ?? "", id: item.subjectId ?? "" });
 }
 
-/* One stored row of a record's timeline, or a NotFoundError. */
+/* One stored row of a record's timeline with every record its entry is
+   about, or a NotFoundError. It is for the server's checks and is not sent. */
 function readEntry(rowId: unknown, subject: SubjectRef): TimelineEntry {
   const id = checkedId(rowId, "An entry of a timeline");
 
-  return db.query<TimelineEntry>(entrySelect(sql`s.id = ${id} and ${ofSubject(subject)}`))
+  return db.query<TimelineEntry>(entrySelect(sql`s.id = ${id} and ${ofSubject(subject)}`, true))
     .firstOrThrow("This timeline has no such activity.");
+}
+
+/* One row of a record's timeline as a browser receives it. A handler of
+   the live view answers with it. */
+function sentEntry(rowId: string, subject: SubjectRef): TimelineEntry {
+  return db.query<TimelineEntry>(entrySelect(sql`s.id = ${rowId} and ${ofSubject(subject)}`))
+    .firstOrThrow("This timeline has no such activity.");
+}
+
+/* The other records of each row of a timeline, by the row's id. */
+function othersOf(rowIds: string[], own: SubjectRef): Map<string, SubjectRef[]> {
+  const found = new Map<string, SubjectRef[]>();
+
+  if (rowIds.length === 0) {
+    return found;
+  }
+
+  const rows = db.query<{ rowId: string; kind: string; id: string }>`
+    select
+      s.id as rowId,
+      about.subjectKind as kind,
+      about.subjectId as id
+    from crmActivities.activitySubjects s
+    join crmActivities.activitySubjects about on about.activityId = s.activityId
+    where
+      s.id = any(${rowIds}::uuid[])
+      and ${ofSubject(own)}
+      and about.id <> s.id
+    order by
+      about.subjectKind,
+      about.subjectId
+  `.all();
+
+  for (const row of rows) {
+    found.set(row.rowId, [...(found.get(row.rowId) ?? []), { kind: row.kind, id: row.id }]);
+  }
+
+  return found;
 }
 
 function peopleOf(entry: TimelineEntry): ActivityPeople {
@@ -178,7 +233,15 @@ function logEntry(item: Partial<TimelineEntry>): TimelineEntry {
       });
     }
 
-    return readEntry(pinned.rowId, subject);
+    return sentEntry(pinned.rowId, subject);
+  });
+}
+
+/* The records an entry is about that the person may not read. A change
+   keeps them: the person's form never had them, so it cannot send them. */
+function unreadable(stored: TimelineEntry, own: SubjectRef): SubjectRef[] {
+  return stored.subjects.filter((each) => {
+    return !sameSubject(each, own) && !allowed(CrmActivitiesAction.Read, { subject: each });
   });
 }
 
@@ -191,7 +254,10 @@ function changeEntry(item: TimelineEntry): TimelineEntry {
   const stored = readEntry(item.id, subject);
 
   authorize(CrmActivitiesAction.Change, { activity: peopleOf(stored) });
-  authorizeAdded(stored.subjects, subjectsOf(item, subject));
+
+  const subjects = [...subjectsOf(item, subject), ...unreadable(stored, subject)];
+
+  authorizeAdded(stored.subjects, subjects);
   authorizeDoer(item.doneByUserId, currentUser(), stored.doneByUserId);
 
   const changes: ActivityChanges = {
@@ -201,7 +267,7 @@ function changeEntry(item: TimelineEntry): TimelineEntry {
     body: item.body,
     durationMinutes: item.durationMinutes,
     outcomeId: item.outcomeId,
-    subjects: subjectsOf(item, subject),
+    subjects,
   };
 
   if (item.occurredOn !== stored.occurredOn || item.occurredTime !== stored.occurredTime) {
@@ -211,7 +277,7 @@ function changeEntry(item: TimelineEntry): TimelineEntry {
   return db.tx(() => {
     changeActivity(stored.activityId, changes, { subject, rowId: stored.id });
 
-    return readEntry(stored.id, subject);
+    return sentEntry(stored.id, subject);
   });
 }
 
@@ -244,30 +310,35 @@ export const timelineEntries: LiveTable<TimelineEntry> = new LiveTable<TimelineE
   delete: (item) => deleteEntry(item),
 });
 
-/* What the hooks say about rows of a timeline: the name of every record
-   the rows mention, and for each pair of people whether the current person
-   may change their activity. The hooks are asked once for each distinct
-   record and pair, however many rows there are. */
+/* What the hooks say about rows of a timeline, for the person reading: the
+   other records each entry is about with the names of the ones the person
+   may read, and for each pair of people whether the person may change
+   their activity. The hooks are asked once for each distinct record and
+   pair, however many rows there are. A record the person may not read is
+   given as its kind alone: no id and no name leave the server. */
 function detailsOf(rows: TimelineEntry[], own: SubjectRef): TimelineDetails {
-  const seen: SubjectRef[] = [];
-  const refs: SubjectRef[] = [];
+  const refs: SubjectRef[] = rows.length > 0 ? [own] : [];
+  const readable = new Map<string, boolean>();
+  const about: Record<string, AboutRef[]> = {};
   const changeable: Record<string, boolean> = {};
+  const others = othersOf(rows.map((row) => row.id), own);
 
   for (const row of rows) {
-    for (const subject of row.subjects) {
-      if (seen.some((each) => sameSubject(each, subject))) {
-        continue;
-      }
-
-      seen.push(subject);
+    about[row.id] = (others.get(row.id) ?? []).map((subject): AboutRef => {
+      const key = subjectKey(subject);
 
       // The caller was authorized to read the timeline's own record. Each
-      // other record an entry is about is asked for once, and one the
-      // person may not read gets no name: the page shows its kind.
-      if (sameSubject(subject, own) || allowed(CrmActivitiesAction.Read, { subject })) {
-        refs.push(subject);
+      // other record is asked for once.
+      if (!readable.has(key)) {
+        readable.set(key, allowed(CrmActivitiesAction.Read, { subject }));
+
+        if (readable.get(key) === true) {
+          refs.push(subject);
+        }
       }
-    }
+
+      return readable.get(key) === true ? subject : { kind: subject.kind, id: null };
+    });
 
     const people = peopleOf(row);
 
@@ -277,7 +348,7 @@ function detailsOf(rows: TimelineEntry[], own: SubjectRef): TimelineDetails {
     }
   }
 
-  return { names: namesOf(refs), changeable };
+  return { names: namesOf(refs), changeable, about };
 }
 
 /* The people the "Done by" choice offers. The hook is asked once, about
@@ -348,7 +419,7 @@ export function timelineDetails(subject: SubjectRef, rowIds: string[]): Timeline
   const ids = rowIds.map((id) => checkedId(id, "An entry of a timeline"));
 
   if (ids.length === 0) {
-    return { names: {}, changeable: {} };
+    return { names: {}, changeable: {}, about: {} };
   }
 
   const rows = db.query<TimelineEntry>(

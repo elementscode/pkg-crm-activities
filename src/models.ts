@@ -203,7 +203,17 @@ export interface TimelineEntry {
   durationMinutes: number | null;
   outcomeId: string | null;
   outcomeName: string | null;
+
+  /**
+   * The records the entry is about. A row a browser receives holds the
+   * timeline's own record alone: the other records reach a page through
+   * `TimelineDetails.about`, which is made for the person reading. A row a
+   * browser sends names the records the person chose.
+   */
   subjects: SubjectRef[];
+
+  /** How many records the entry is about besides the timeline's own. */
+  otherSubjects: number;
 
   /**
    * A next step sent with a new entry, for the createFollowUp hook. It is
@@ -251,13 +261,24 @@ export interface AboutLink {
 }
 
 /**
- * What a timeline knows beyond its rows, which come from the app's hooks:
- * names by `subjectKey`, and whether the current person may change an
- * activity by `peopleKey`.
+ * Another record an entry is about, as the person reading is given it. id
+ * is null for a record the person may not read: the page then has its kind
+ * and nothing that says which record it is.
+ */
+export interface AboutRef {
+  kind: string;
+  id: string | null;
+}
+
+/**
+ * What a timeline knows beyond its rows, made for the person reading:
+ * names by `subjectKey`, whether the person may change an activity by
+ * `peopleKey`, and by the id of a row the other records its entry is about.
  */
 export interface TimelineDetails {
   names: Record<string, string>;
   changeable: Record<string, boolean>;
+  about: Record<string, AboutRef[]>;
 }
 
 /**

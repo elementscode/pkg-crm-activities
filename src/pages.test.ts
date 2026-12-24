@@ -172,6 +172,25 @@ test("pages", () => {
     equal(hrefs(page), [`/y-company/${company.id}`]);
   });
 
+  test("a timeline draws a record the person may not read as its kind, with no link, name or id", () => {
+    setUp();
+
+    const person = record("person");
+    const company = record("company");
+    const secret = record("deal");
+
+    note(person, { subject: "Shared note", subjects: [person, company, secret] });
+    setUp({ authorize: (action, about) => about.subject?.id !== secret.id });
+
+    const page = new ActivityTimeline({ data: loadTimeline(person), links: LINKS }).toHtml();
+
+    assert(clean(page).includes("Shared note"), "the entry is drawn");
+    assert(clean(page).includes(">Deal<"), "the record is its kind");
+    equal(hrefs(page), [`/y-company/${company.id}`], "the readable record is the one link");
+    equal(page.includes(secret.id), false, "its id is nowhere in the page");
+    equal(page.includes(nameOf(secret)), false, "and neither is its name");
+  });
+
   test("a system entry is one quiet line with no buttons, and the timeline then offers to hide them", () => {
     setUp();
 

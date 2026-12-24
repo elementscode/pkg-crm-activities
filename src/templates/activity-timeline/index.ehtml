@@ -172,12 +172,27 @@ function blankDraft(data: TimelineData, related: SubjectLabel[], now: string): D
   };
 }
 
+/* The other records an entry is about that the person may read. The server
+   gives a record the person may not read as its kind alone, with no id. */
+function readableOf(row: TimelineEntry, data: TimelineData): SubjectRef[] {
+  const refs: SubjectRef[] = [];
+
+  for (const each of data.details.about[row.id] ?? []) {
+    if (each.id !== null) {
+      refs.push({ kind: each.kind, id: each.id });
+    }
+  }
+
+  return refs;
+}
+
 /* The form of an entry being changed. */
-function draftOf(row: TimelineEntry, related: SubjectLabel[]): Draft {
+function draftOf(row: TimelineEntry, related: SubjectLabel[], data: TimelineData): Draft {
   const also = noneChecked(related);
+  const had = readableOf(row, data);
 
   for (const choice of also) {
-    choice.checked = row.subjects.some((subject) => sameSubject(subject, choice.subject));
+    choice.checked = had.some((subject) => sameSubject(subject, choice.subject));
   }
 
   return {
@@ -338,15 +353,24 @@ function aboutOf(
   related: SubjectLabel[],
   links: ActivityTimelineLinks,
 ): AboutLink[] {
-  return row.subjects
-    .filter((subject) => !isSystem(row) && !sameSubject(subject, data.subject))
-    .map((subject) => {
-      return {
-        id: subjectKey(subject),
-        name: recordName(subject, data, related),
-        href: links.subject(subject.kind, subject.id),
-      };
-    });
+  if (isSystem(row)) {
+    return [];
+  }
+
+  return (data.details.about[row.id] ?? []).map((each, index) => {
+    // A record the person may not read is its kind, as text with no link.
+    if (each.id === null) {
+      return { id: `${row.id}:${index}`, name: kindWord(each.kind), href: null };
+    }
+
+    const subject = { kind: each.kind, id: each.id };
+
+    return {
+      id: subjectKey(subject),
+      name: recordName(subject, data, related),
+      href: links.subject(subject.kind, subject.id),
+    };
+  });
 }
 
 function canChange(row: TimelineEntry, data: TimelineData): boolean {
@@ -510,6 +534,10 @@ function readDetails(data: TimelineData, rowIds: string[]): void {
 
   for (const [key, may] of Object.entries(details.changeable)) {
     data.details.changeable[key] = may;
+  }
+
+  for (const [rowId, about] of Object.entries(details.about)) {
+    data.details.about[rowId] = about;
   }
 }
 
@@ -682,9 +710,9 @@ function onMore(event: Event, data: TimelineData, state: TimelineState): void {
   state.loadingMore = false;
 }
 
-function onEdit(edit: EditState, row: TimelineEntry, related: SubjectLabel[]): void {
+function onEdit(edit: EditState, row: TimelineEntry, related: SubjectLabel[], data: TimelineData): void {
   edit.id = row.id;
-  fill(edit.draft, draftOf(row, related));
+  fill(edit.draft, draftOf(row, related, data));
   edit.error = "";
   edit.open = true;
 }
@@ -725,7 +753,7 @@ function onSaveEdit(
     data.entries.update({
       ...row,
       ...fieldsOf(edit.draft, data, edit.draft.when),
-      subjects: subjectsOf(edit.draft, data, row.subjects),
+      subjects: subjectsOf(edit.draft, data, readableOf(row, data)),
       followUp: null,
     });
 
@@ -765,7 +793,7 @@ function removalText(removal: RemovalState): string {
     return "";
   }
 
-  if (removal.entry.subjects.length > 1) {
+  if (removal.entry.otherSubjects > 0) {
     return "It is deleted from every record it is about. A deleted activity cannot be restored.";
   }
 
@@ -1092,7 +1120,7 @@ function today(state: TimelineState): string {
                   size="xs"
                   icon
                   label={editLabel(row)}
-                  onclick={() => onEdit(edit, row, related)}
+                  onclick={() => onEdit(edit, row, related, data)}
                 >
                   <Icon name="pencil" />
                 </Button>
