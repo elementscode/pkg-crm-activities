@@ -237,24 +237,23 @@ typed by hand update open timelines too.
 ## Exports
 
 Each function is exported from `@elements/crm-activities`. A day is a string
-such as `"2026-12-21"`, and an id is a UUID. A function marked `@rpc` calls
-`authorize`. The others call no hook.
+such as `"2026-12-21"`, and an id is a UUID.
 
-| Function | What it does |
-|---|---|
-| `loadTimeline(subject: SubjectRef): TimelineData` | Opens the live view of a record's activities. Calls `authorize` with `Read` and the record. |
-| `timelineDetails(subject, rowIds): TimelineDetails` | `@rpc`. The names and the edit permission for rows a timeline received after it loaded. |
-| `logActivity(input): Activity` | `@rpc`. Logs as the current user: `{ kind, subject, subjects: [{ kind, id }] }` with the optional `occurredAt`, `doneByUserId`, `body`, `durationMinutes` and `outcomeId`. |
-| `updateActivity(id, changes: ActivityChanges): Activity` | `@rpc`. Changes any of the fields above. A field left out keeps its value. |
-| `deleteActivity(id): void` | `@rpc`. Deletes the activity from every record it is about. |
-| `recordActivity(input: NewActivity)`, `changeActivity(id, changes)`, `removeActivity(id)` | The same three writes with no access check, for a seed, an import or a job. `recordActivity` takes `loggedByUserId`. With `kind: ActivityKind.System` it writes a system entry, a line about what the app did to a record, such as "Moved to Proposal by Imogen". No other function writes a system entry, and none changes one. |
-| `findActivity(id): Activity` | One activity, or a `NotFoundError`. |
-| `listActivitiesPage(filter, page, pageSize)` | `{ rows, total }`, the latest first. The filter is any of `{ kind, doneByUserId, fromOn, toOn, search, subject }`. With no `kind` the system entries are left out. |
-| `latestActivityAt(kind, ids): Record<string, Date>` | When the latest activity about each record happened, for many ids in one query. A record with no activity has no entry. A system entry is not counted, so a deal the app moved still reads as a deal nobody contacted. |
-| `countByKind(fromOn, toOn)`, `countByUser(fromOn, toOn)`, `countByDay(fromOn, toOn)` | `{ kind, count }[]`, `{ userId, count }[]` and `{ day, count }[]` for a period. `countByDay` has a row for every day. The counts leave out system entries. |
-| `forgetSubject(subject): number` | Takes a deleted record off every activity, deletes the activities about that record alone and returns how many. |
-| `listOutcomes()`, `offeredOutcomes()`, `recordOutcome(input)` | Every outcome with its `activityCount`, the outcomes a person picks from, and a write with no access check. |
-| `saveOutcome`, `removeOutcome`, `restoreOutcome`, `moveOutcome` | `@rpc`. The writes of the outcomes page. Each returns every outcome. |
+| Function | What it does | Access |
+|---|---|---|
+| `loadTimeline(subject: SubjectRef): TimelineData` | Opens the live view of a record's activities. Calls `authorize` with `Read` and the record. | checks access itself |
+| `timelineDetails(subject, rowIds): TimelineDetails` | `@rpc`. The names and the edit permission for rows a timeline received after it loaded. | checks access itself |
+| `logActivity(input): Activity` | `@rpc`. Logs as the current user: `{ kind, subject, subjects: [{ kind, id }] }` with the optional `occurredAt`, `doneByUserId`, `body`, `durationMinutes` and `outcomeId`. | checks access itself |
+| `updateActivity(id, changes: ActivityChanges): Activity` | `@rpc`. Changes any of the fields above. A field left out keeps its value. | checks access itself |
+| `deleteActivity(id): void` | `@rpc`. Deletes the activity from every record it is about. | checks access itself |
+| `recordActivity(input: NewActivity)`, `changeActivity(id, changes)`, `removeActivity(id)` | The same three writes, for a seed, an import or a job. `recordActivity` takes `loggedByUserId`. With `kind: ActivityKind.System` it writes a system entry, a line about what the app did to a record, such as "Moved to Proposal by Imogen". No other function writes a system entry, and none changes one. | the caller authorizes |
+| `findActivity(id): Activity` | One activity, or a `NotFoundError`. | the caller authorizes |
+| `listActivitiesPage(filter, page, pageSize)` | `{ rows, total }`, the latest first. The filter is any of `{ kind, doneByUserId, fromOn, toOn, search, subject }`. With no `kind` the system entries are left out. | the caller authorizes |
+| `latestActivityAt(kind, ids): Record<string, Date>` | When the latest activity about each record happened, for many ids in one query. A record with no activity has no entry. A system entry is not counted, so a deal the app moved still reads as a deal nobody contacted. | the caller authorizes |
+| `countByKind(fromOn, toOn)`, `countByUser(fromOn, toOn)`, `countByDay(fromOn, toOn)` | `{ kind, count }[]`, `{ userId, count }[]` and `{ day, count }[]` for a period. `countByDay` has a row for every day. The counts leave out system entries. | the caller authorizes |
+| `forgetSubject(subject): number` | Takes a deleted record off every activity, deletes the activities about that record alone and returns how many. | the caller authorizes |
+| `listOutcomes()`, `offeredOutcomes()`, `recordOutcome(input)` | Every outcome with its `activityCount`, the outcomes a person picks from, and a write for a seed. | the caller authorizes |
+| `saveOutcome`, `removeOutcome`, `restoreOutcome`, `moveOutcome` | `@rpc`. The writes of the outcomes page. Each returns every outcome. | checks access itself |
 
 `@elements/crm-activities/models` exports the types, the enums and functions
 that also run in the browser, `kindName`, `formatDuration`, `formatTime` and
