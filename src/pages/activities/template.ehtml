@@ -79,6 +79,16 @@ function isFiltered(filter: ActivitiesFilter): boolean {
   return filter.kind !== "" || filter.person !== "" || filter.period !== "" || filter.q !== "";
 }
 
+/* How many rows pass the filter: "12 activities", and "2 updates" for a
+   list of system entries, which no person logged. */
+function countOf(data: ActivitiesData): string {
+  if (data.filter.kind !== ActivityKind.System) {
+    return activityCount(data.total);
+  }
+
+  return data.total === 1 ? "1 update" : `${data.total} updates`;
+}
+
 /* A filter that changes asks for the page again with the filters in its
    address. */
 function submitFilters(event: Event): void {
@@ -132,7 +142,7 @@ function aboutOf(row: ActivityRow, links: ActivitiesLinks): AboutLink[] {
       class="crm-activities-activities-filters"
       action={`#${LIST_ID}`}
       label="Filter activities"
-      summary={activityCount(data.total)}
+      summary={countOf(data)}
     >
       <Input
         slot="search"

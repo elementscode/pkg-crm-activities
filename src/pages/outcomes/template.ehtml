@@ -333,58 +333,58 @@ function removeNow(event: MouseEvent, state: OutcomesState): void {
       </ItemGroup>
     </section>
 
-    <p class="crm-activities-outcomes-error" role="alert">{state.listError}</p>
+    <div class="crm-activities-outcomes-foot">
+      <p class="crm-activities-outcomes-error" role="alert">{state.listError}</p>
 
-    <form
-      id={FORM_ID}
-      class="crm-activities-outcomes-form"
-      novalidate
-      onsubmit={() => save(state)}
-    >
-      <FormSection
-        layout="split"
-        title={formTitle(state.form)}
-        description="A new outcome goes to the end of its list. Activities that have an outcome show its new name."
+      <form
+        id={FORM_ID}
+        class="crm-activities-outcomes-form"
+        novalidate
+        onsubmit={() => save(state)}
       >
-        <FormRow>
-          <Field label="For" reserveError={false}>
-            <NativeSelect
-              name="kind"
-              value={state.form.kind}
-              options={KIND_CHOICES}
-              disabled={state.form.id !== ""}
-              block
-            />
-          </Field>
-
-          <Field label="Name" required reserveError={false}>
-            <Input
-              name="name"
-              value={state.form.name}
-              placeholder="Asked to call back"
-              maxlength={80}
-              autocomplete="off"
-            />
-          </Field>
-        </FormRow>
-
-        <p class="crm-activities-outcomes-error" role="alert">{state.error}</p>
-      </FormSection>
-
-      <FormFooter layout="split">
-        <Button
-          type="submit"
-          variant="primary"
-          class="crm-activities-outcomes-save"
-          loading={state.saving}
+        <FormSection
+          layout="split"
+          title={formTitle(state.form)}
+          description="A new outcome goes to the end of its list. Activities that have an outcome show its new name."
         >
-          {saveLabel(state.form)}
-        </Button>
-        <Button disabled={state.form.id === ""} onclick={() => cancelEdit(state)}>
-          Cancel
-        </Button>
-      </FormFooter>
-    </form>
+          <FormRow>
+            <Field label="For">
+              <NativeSelect
+                name="kind"
+                value={state.form.kind}
+                options={KIND_CHOICES}
+                disabled={state.form.id !== ""}
+                block
+              />
+            </Field>
+
+            <Field label="Name" required error={state.error}>
+              <Input
+                name="name"
+                value={state.form.name}
+                placeholder="Asked to call back"
+                maxlength={80}
+                autocomplete="off"
+              />
+            </Field>
+          </FormRow>
+        </FormSection>
+
+        <FormFooter layout="split">
+          <Button
+            type="submit"
+            variant="primary"
+            class="crm-activities-outcomes-save"
+            loading={state.saving}
+          >
+            {saveLabel(state.form)}
+          </Button>
+          <Button disabled={state.form.id === ""} onclick={() => cancelEdit(state)}>
+            Cancel
+          </Button>
+        </FormFooter>
+      </form>
+    </div>
 
     <AlertDialog open={state.removeOpen} title={removeTitle(state)} description={removeText(state)}>
       <p class="crm-activities-outcomes-error" role="alert">{state.removeError}</p>

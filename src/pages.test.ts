@@ -1,7 +1,7 @@
 import { test, assert, equal } from "@elements/app";
 import { recordActivity } from "./activities";
 import { ACTIVITIES_PAGE_SIZE } from "./configure";
-import { ActivityKind, addDays, localStamp, stampDay } from "./models";
+import { ActivityKind, TimelineChange, TimelineChangeKind, addDays, localStamp, stampDay } from "./models";
 import { offeredOutcomes } from "./outcomes";
 import activitiesLoad from "./pages/activities";
 import { Activities } from "./pages/activities/template";
@@ -201,6 +201,34 @@ test("pages", () => {
     equal(page.includes("Update ·"), false);
   });
 
+  test("a timeline takes the page's onChange, and drawing it tells the page nothing", () => {
+    setUp({ createFollowUp: () => {} });
+
+    const deal = record("deal");
+    const told: TimelineChange[] = [];
+
+    note(deal, { subject: "Before the page" });
+
+    const page = clean(new ActivityTimeline({
+      data: loadTimeline(deal),
+      links: LINKS,
+      onChange: (change: TimelineChange) => told.push(change),
+    }).toHtml());
+
+    // The function is called in the browser after a log, a change or a
+    // delete is saved. What it is given has these three members.
+    const logged: TimelineChange = {
+      kind: TimelineChangeKind.Logged,
+      entry: loadTimeline(deal).entries.toArray()[0],
+      followUp: { title: "Call back", dueOn: "2026-12-30" },
+    };
+
+    assert(page.includes("Before the page"), "the timeline is drawn");
+    equal(told, []);
+    equal(Object.values(TimelineChangeKind), ["logged", "changed", "deleted"]);
+    equal(logged.entry.subject, "Before the page");
+  });
+
   test("the activities page leaves the system entries out until its kind filter asks for them", () => {
     setUp();
 
@@ -221,7 +249,11 @@ test("pages", () => {
     equal(every.rows.map((row) => row.subject), [`Note ${text}`]);
     equal(updates.filter.kind, "system");
     equal(updates.rows.map((row) => row.subject), [`Marked won ${text}`]);
-    assert(clean(new Activities({ data: updates, links: LINKS }).toHtml()).includes("Updates"), "the choice");
+
+    const page = clean(new Activities({ data: updates, links: LINKS }).toHtml());
+
+    assert(page.includes("Updates"), "the choice");
+    assert(page.includes("1 update"), "counted as an update");
   });
 
   test("a timeline with no activity says so, and a person who may not log has no form", () => {

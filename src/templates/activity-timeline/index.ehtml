@@ -330,7 +330,8 @@ function recordName(subject: SubjectRef, data: TimelineData, related: SubjectLab
 }
 
 /* The other records an entry is about, as links. The timeline's own record
-   is left out: the page is already about it. */
+   is left out: the page is already about it. A system entry is one line
+   and lists none. */
 function aboutOf(
   row: TimelineEntry,
   data: TimelineData,
@@ -338,7 +339,7 @@ function aboutOf(
   links: ActivityTimelineLinks,
 ): AboutLink[] {
   return row.subjects
-    .filter((subject) => !sameSubject(subject, data.subject))
+    .filter((subject) => !isSystem(row) && !sameSubject(subject, data.subject))
     .map((subject) => {
       return {
         id: subjectKey(subject),

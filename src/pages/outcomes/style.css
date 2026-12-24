@@ -15,9 +15,17 @@
     font-weight: var(--weight-semibold);
   }
 
+  /* What a refused move or restore said, and the form right under it, as
+     one part of the page: the message's line is the only room between the
+     lists and the form beyond the page's own spacing. */
+  .crm-activities-outcomes-foot {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
   /* The form stops under the app's top bar when Edit brings it into view. */
   .crm-activities-outcomes-form {
-    margin-top: var(--space-4);
     scroll-margin-top: var(--space-16);
   }
 

@@ -122,7 +122,7 @@ import { Activities } from "@elements/crm-activities/pages/activities/template";
 | Path | Label | Icon |
 |---|---|---|
 | `/activities` | Activities | `list` |
-| `/outcomes` | Outcomes | `settings` |
+| `/outcomes` | Activity Outcomes | `settings` |
 
 ### Hooks
 
@@ -201,13 +201,14 @@ is one logged event.
 | `links` | `ActivityTimelineLinks` | `{ subject: (kind, id) => string \| null }`. Required. |
 | `related` | `SubjectLabel[]` | Other records an activity logged on this page can also be about, such as a person's company and deals. The log form offers each as a checkbox. Default none. |
 | `title` | `string` | The heading. Default `"Activity"`, and `""` draws none. |
+| `onChange` | `(change: TimelineChange) => void` | Called in the browser after the person using the timeline logged, changed or deleted an entry and the server saved it: `{ kind, entry, followUp }`, where `kind` is a `TimelineChangeKind` and `followUp` is the next step created with a logged entry, or `null`. A page reads again what it shows from other packages, such as the record's open tasks. Default does nothing. |
 
 The timeline shows the record's activities, the latest first, under a
-heading for each day. A body longer than 280 characters or three lines is
-folded to three lines with a Show more button. "Show earlier" loads the 25
-activities before the ones shown. The log form adds an entry with no page
-load. Edit opens a dialog, and Delete asks first. Days and times are the app
-server's clock.
+heading for each day. A body over 280 characters or three lines is folded
+with a Show more button. "Show earlier" loads the 25 activities before the
+ones shown. Edit opens a dialog, and Delete asks first. A system entry is
+one small grey line with no buttons, and a "Show updates" checkbox hides
+the system entries. Days and times are the app server's clock.
 
 `templates/activity-entry` exports `<ActivityEntry>`, the one row both the
 timeline and the activities page draw.
@@ -245,11 +246,11 @@ such as `"2026-12-21"`, and an id is a UUID. A function marked `@rpc` calls
 | `logActivity(input): Activity` | `@rpc`. Logs as the current user: `{ kind, subject, subjects: [{ kind, id }] }` with the optional `occurredAt`, `doneByUserId`, `body`, `durationMinutes` and `outcomeId`. |
 | `updateActivity(id, changes: ActivityChanges): Activity` | `@rpc`. Changes any of the fields above. A field left out keeps its value. |
 | `deleteActivity(id): void` | `@rpc`. Deletes the activity from every record it is about. |
-| `recordActivity(input: NewActivity)`, `changeActivity(id, changes)`, `removeActivity(id)` | The same three writes with no access check, for a seed, an import or a job. `recordActivity` takes `loggedByUserId`. |
+| `recordActivity(input: NewActivity)`, `changeActivity(id, changes)`, `removeActivity(id)` | The same three writes with no access check, for a seed, an import or a job. `recordActivity` takes `loggedByUserId`. With `kind: ActivityKind.System` it writes a system entry, a line about what the app did to a record, such as "Moved to Proposal by Imogen". No other function writes a system entry, and none changes one. |
 | `findActivity(id): Activity` | One activity, or a `NotFoundError`. |
-| `listActivitiesPage(filter, page, pageSize)` | `{ rows, total }`, the latest first. The filter is any of `{ kind, doneByUserId, fromOn, toOn, search, subject }`. |
-| `latestActivityAt(kind, ids): Record<string, Date>` | When the latest activity about each record happened, for many ids in one query. A record with no activity has no entry. |
-| `countByKind(fromOn, toOn)`, `countByUser(fromOn, toOn)`, `countByDay(fromOn, toOn)` | `{ kind, count }[]`, `{ userId, count }[]` and `{ day, count }[]` for a period. `countByDay` has a row for every day. |
+| `listActivitiesPage(filter, page, pageSize)` | `{ rows, total }`, the latest first. The filter is any of `{ kind, doneByUserId, fromOn, toOn, search, subject }`. With no `kind` the system entries are left out. |
+| `latestActivityAt(kind, ids): Record<string, Date>` | When the latest activity about each record happened, for many ids in one query. A record with no activity has no entry. A system entry is not counted, so a deal the app moved still reads as a deal nobody contacted. |
+| `countByKind(fromOn, toOn)`, `countByUser(fromOn, toOn)`, `countByDay(fromOn, toOn)` | `{ kind, count }[]`, `{ userId, count }[]` and `{ day, count }[]` for a period. `countByDay` has a row for every day. The counts leave out system entries. |
 | `forgetSubject(subject): number` | Takes a deleted record off every activity, deletes the activities about that record alone and returns how many. |
 | `listOutcomes()`, `offeredOutcomes()`, `recordOutcome(input)` | Every outcome with its `activityCount`, the outcomes a person picks from, and a write with no access check. |
 | `saveOutcome`, `removeOutcome`, `restoreOutcome`, `moveOutcome` | `@rpc`. The writes of the outcomes page. Each returns every outcome. |
@@ -308,7 +309,7 @@ The migration adds four call outcomes and three meeting outcomes to an empty
 
 | Postgres type | TypeScript enum | Values |
 |---|---|---|
-| `crmActivities.activityKind` | `ActivityKind` | `call`, `meeting`, `note`, `email` |
+| `crmActivities.activityKind` | `ActivityKind` | `call`, `meeting`, `note`, `email`, `system` |
 
 ## Tests
 
