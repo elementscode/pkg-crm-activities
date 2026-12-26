@@ -1,3 +1,5 @@
+![The activities page: calls, meetings, notes and emails the sales team logged, newest first, each linked to its company, deal and person.](.github/crm-activities.png)
+
 # @elements/crm-activities
 
 A record of what a sales team did with a company, a person or a deal. An
@@ -10,7 +12,13 @@ A record is a row of the app or of another package. This package stores the
 record's kind, a word the app chooses such as `company`, and the record's id,
 so a timeline can be put on any record.
 
-Its page: https://elements.dev/packages/@elements/crm-activities
+Install [Elements](https://elements.dev), then add this package to your app:
+
+```bash Terminal
+elements install @elements/crm-activities
+```
+
+Or tell your agent to add `@elements/crm-activities` to your app.
 
 ## Integration
 
